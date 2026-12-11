@@ -1,34 +1,37 @@
 # AgentRun
 
-> Durable, sandboxed background execution runtime for autonomous agents — built without heavy orchestration frameworks (`Python 3.12` + `SQLite WAL` + `FastAPI` + `Docker`).
+> Durable, sandboxed background Coding Agent runtime & execution infra (Mini Codex Cloud) — built from scratch without heavy orchestration frameworks (`Python 3.12` + `SQLite WAL` + `FastAPI` + `Docker`).
 
 ## Why AgentRun?
 
-Unlike interactive foreground coding agents, production background agents must survive worker crashes, enforce strict untrusted-code isolation, deduplicate retries, and stop cleanly when call/token/time budgets expire.
+Unlike foreground interactive CLI agents, production background Coding Agents must execute untrusted code inside hardened sandboxes, survive abrupt `SIGKILL` crashes without corrupting LLM tool histories, enforce real token/call/time hard budgets, deduplicate concurrent retries, and verify generated patches against hidden tests before delivery.
 
-**AgentRun** implements a complete, fault-injectable execution runtime from scratch:
-- **Hardened Docker Sandbox ([sandbox.py](src/agentrun/sandbox.py))**: `--network none`, `--read-only` rootfs, single-file `:ro` input mount, `--cap-drop ALL`, CPU/memory/PIDs/timeout limits, OOM detection, fixed-byte UTF-8 output truncation, and guaranteed `docker rm -f` cleanup.
-- **Host Allowlist & Anti-Tamper Verification ([tools.py](src/agentrun/tools.py), [verifier.py](src/agentrun/verifier.py))**: Host-side Pydantic argument & path-traversal checks with Never-Throw structured error wrapping; independent host-side ground-truth verification before atomic publication (`tmp -> os.replace`).
-- **Durable Checkpoints & Dangling Tool-Call Self-Healing ([storage.py](src/agentrun/storage.py), [runner.py](src/agentrun/runner.py), [transcript.py](src/agentrun/transcript.py))**: SQLite WAL persistence (`runs`, `steps`, `events`, `artifacts`, `budgets`) keyed by `(run_id, step_id, input_hash)`, crash recovery without re-executing committed steps, and automatic healing of dangling `tool_call` entries (`INTERRUPTED_TOOL_CALL`).
-- **Multi-Worker Lease Scheduling & Persistent Hard Budgets ([worker.py](src/agentrun/worker.py))**: SQLite transactional lease claiming (`BEGIN IMMEDIATE`), background lease heartbeat renewal, expired-lease takeover by healthy workers, and persistent atomic budget pre-debit (`max_calls`, `max_tokens`, `deadline`) with `partial/` + `HANDOFF.md` stop-loss preservation.
-- **Control-Plane API & Dual Planners ([api.py](src/agentrun/api.py), [planner.py](src/agentrun/planner.py))**: FastAPI endpoints with `Idempotency-Key` deduplication; deterministic `ReplayPlanner` for zero-cost testing/benchmarks and `OpenAICompatPlanner` for real LLMs (Ollama / OpenAI-compatible APIs via env vars).
+**AgentRun** combines a **Claude Code-style Multi-Turn Coding Harness** with a **Production-Grade Durable Infra Runtime**:
+- **Durable Multi-Turn Coding ReAct Engine ([react_runner.py](src/agentrun/react_runner.py), [llm_client.py](src/agentrun/llm_client.py), [compaction.py](src/agentrun/compaction.py))**: OpenAI-compatible multi-turn tool calling (`list_files`, `read_file`, `grep_code`, `edit_file`, `write_file`, `run_pytest`, `finish`), AST pre-commit Python syntax guard, indent-preserving edit fallback, global `[Loop Guard]` steering, prompt-cache-friendly **Context Compaction**, real `usage.total_tokens` persistent hard budgets (`partial/wip.patch` + `HANDOFF.md`), and **dangling `tool_call` self-healing** verified against strict HTTP 400 tool-pairing rules.
+- **Host Anti-Tamper Hidden-Test Verifier ([coding_verifier.py](src/agentrun/coding_verifier.py), [verifier.py](src/agentrun/verifier.py))**: Rejects edits to protected test files (`TEST_TAMPERING_DETECTED`), applies extracted `solution.patch` cleanly via `git apply` onto a fresh repo snapshot, and executes both public and host-only hidden tests inside fresh `:ro` `--network none` Docker containers before atomic publication.
+- **Hardened Docker Sandbox & `SIGKILL` Orphan Reaping ([sandbox.py](src/agentrun/sandbox.py))**: `--network none`, `--read-only` rootfs, `:ro` input mounts, `--cap-drop ALL`, CPU/memory/PIDs/timeout limits, OOM detection, fixed-byte UTF-8 truncation, and label-scoped `docker rm -f` orphan reaping on lease takeover.
+- **SQLite WAL Checkpoints, Multi-Worker Leases & Fencing ([storage.py](src/agentrun/storage.py), [worker.py](src/agentrun/worker.py), [api.py](src/agentrun/api.py))**: `(run_id, step_id, input_hash)` checkpoints, `Idempotency-Key` deduplication, background lease heartbeats, expired-lease takeover, and monotonic `lease_epoch` **Fencing Tokens** preventing split-brain duplicate publishes.
+- **Host-Mediated Read-Only `CodeAtlas` Gateway ([codeatlas_tool.py](src/agentrun/codeatlas_tool.py))**: Optional `codeatlas_search` adapter allowing Coding Agents to query an external CodeAtlas hybrid search service via the host while keeping Docker containers 100% `--network none`.
 
 ## Verified Benchmark Highlights
 
-Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM; 3-step CSV pipeline in hardened containers). Full methodology & data: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM, RTX 4060 8 GiB). Full methodology & raw JSON logs: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+- **30-Task Multi-Domain Coding Benchmark (`qwen2.5:7b-instruct` local 7B, 90 runs, >1.05M real tokens, host-only hidden tests)**:
+  - Controlled Harness Ablation (same 30 tasks, same 7B model): `limited_3turns` `0/30` (`0.0%`) -> `Harness v1 (10 turns)` `1/30` (`3.33%`) -> **`Harness v2 (AST syntax guard + indent-normalized edit + post-edit preview + loop guard)` `3/30` (`10.0%`, 3.0× lift)**.
+  - Context Compaction fired **42 times** across 90 runs (**60,250 tokens saved**), **0 HTTP 400 errors**, **0 leaked containers**.
 - **Concurrency Scaling (`1 -> 2 -> 4` workers, 12 tasks/level, 108 containers)**: Throughput scaled **3.23×** (`35.01 -> 63.03 -> 113.11 runs/min`), E2E P95 dropped **63.6%** (`17.35 s -> 6.31 s`), **0 duplicate publications**, **0 leaked containers**.
 - **Large-Scale Stress & `SIGKILL` Chaos ([bench/stress_chaos.py](bench/stress_chaos.py))**:
   - **100,000-row CSV (`5.22 MB`)**: Verified end-to-end in **2.57 s** (`512m` cap) and **2.63 s** (`128m` cap), `0` leaks.
   - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: `0` HTTP/SQLite errors, `60/60` succeeded in `22.87 s` (**157.41 runs/min**), `0` duplicate publishes, `0` leaks.
   - **External `SIGKILL` Chaos (`20` tasks, `6` mid-flight `kill -9` strikes)**: `20/20` byte-exact recovery, orphan containers actively reaped via `agentrun.run_id` labels + monotonic `lease_epoch` fencing, **`0` leaked containers**.
-- **Fault Recovery & Idempotency**: `4/4` real `os._exit(137)` kill points + triple-crash gauntlet achieved **100% byte-for-byte identical artifacts** and **0 dangling tool calls**; `16` concurrent identical submissions created exactly `1` `run_id`.
-- **Test Suite**: `26 / 26` automated tests passing (`pytest -v`), `ruff check` `0` warnings.
+- **Fault Recovery & Idempotency**: `4/4` real `os._exit(137)` kill points + mid-ReAct crash + triple-crash gauntlet achieved **100% recovery** and **0 dangling tool calls**; `16` concurrent identical submissions created exactly `1` `run_id`.
+- **Test Suite & CI**: `37 / 37` automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Quick Start (WSL2 / Linux + Docker)
 
 ```bash
-# 1. Build the 177 MB sandbox image
+# 1. Build the 197 MB hardened sandbox image (with offline pytest)
 docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
 
 # 2. Install into a Python 3.12 virtualenv
@@ -36,11 +39,20 @@ python3 -m venv ~/.venvs/agentrun
 source ~/.venvs/agentrun/bin/activate
 pip install -e ".[dev]"
 
-# 3. Verify sandbox isolation & run full test suite
+# 3. Verify sandbox isolation & run full 37-test suite
 agentrun sandbox-check
 pytest -v
 
-# 4. Run one-click end-to-end + crash-recovery + multi-worker demo
+# 4. Run autonomous multi-turn Coding Agent on sample repo with hidden tests
+agentrun solve \
+  --data-dir ~/agentrun-data \
+  --repo examples/coding_paginator/repo \
+  --hidden-tests examples/coding_paginator/hidden_tests \
+  --output ~/agentrun-data/coding_out \
+  --llm-base-url http://127.0.0.1:11434/v1 \
+  --llm-model qwen2.5:7b-instruct
+
+# 5. Run one-click durable pipeline + crash-recovery + multi-worker demo
 bash scripts/demo.sh
 ```
 

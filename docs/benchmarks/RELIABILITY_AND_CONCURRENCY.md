@@ -73,13 +73,38 @@ To validate production-grade reliability beyond small functional tests, we ran a
 
 ---
 
-## 5. Exact Reproduction Commands (WSL2 Ubuntu)
+## 5. 30-Task Multi-Domain Coding Agent Benchmark & Harness Ablation (`bench/benchmark_coding.py`)
+
+To evaluate `CodingReActRunner` on real multi-turn autonomous bug-fixing (with host-only hidden tests mounted `:ro` inside fresh `--network none` verification containers), we built a **30-task Python engineering benchmark** (`bench/coding_tasks.py`) spanning **6 domains × 5 tasks**:
+- Caching & Data Structures (`t01..t05`)
+- Rate Limiting, Scheduling & Reliability (`t06..t10`)
+- Parsers, Serialization & Config (`t11..t15`)
+- Pagination, Ledger & Business Logic (`t16..t20`)
+- Graphs, Workflows & Dependencies (`t21..t25`)
+- Security, Routing & State Machines (`t26..t30`)
+
+All 30 tasks are verified to fail their public test suites prior to fixing (`tests/test_step3_benchmark_and_codeatlas.py`). We evaluated the exact same local **7B quantized model** (`qwen2.5:7b-instruct` on RTX 4060 8 GiB VRAM, $0 API cost) across **90 total full Coding Agent runs** (`> 1.05M` real tokens processed):
+
+| Configuration (Same 30 Tasks, Same `qwen2.5:7b-instruct`) | Passed (Public + Hidden) | Pass Rate | Avg Turns (Passed) | Total Real Tokens | Compactions / Tokens Saved | Wall Time (s) | Leaked Containers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Harness v1 · Limited (`max_turns=3`)** (`coding_30tasks_qwen7b.json`) | `0 / 30` | `0.00%` | — | `95,386` | `0 / 0` | `113.27` | **0** |
+| **Harness v1 · Full ReAct (`max_turns=10`)** (`coding_30tasks_qwen7b.json`) | `1 / 30` | `3.33%` | `6.0` | `463,510` | `10 / 16,375` | `505.25` | **0** |
+| **Harness v2 · Full ReAct (`max_turns=10`, AST Syntax Guard + Indent-Normalized Edit + Post-Edit Preview + Global Loop Guard)** (`coding_30tasks_qwen7b_v2.json`) | **`3 / 30`** | **`10.00%`** (**3.0× vs v1**) | `6.0` | `500,149` | **`32 / 43,875`** | `684.99` | **0** |
+
+**Key empirical takeaways**:
+1. **Harness Engineering Impact (Controlled Same-Model Ablation)**: Without changing the 7B model or any task, inspecting real failure traces and adding `ast.parse` pre-commit syntax guarding, indent-preserving `edit_file` matching, post-edit numbered previews, and global `[Loop Guard]` steering tripled end-to-end verified pass rate (`3.33% -> 10.00%`, solving `t01_lru_cache`, `t02_ttl_cache`, and `t10_retry_backoff` cleanly against hidden tests).
+2. **Long-Horizon Runtime Stability & Compaction**: Across **90 autonomous coding runs (`1,059,045` real tokens)**, Context Compaction fired **42 times** (saving **60,250 tokens** total) with **0 HTTP 400 tool-protocol errors**, **0 worker crashes**, and **0 leaked Docker containers**.
+3. **Pluggable Frontier Model Support**: Because `OpenAICompatToolClient` reads `AGENTRUN_LLM_BASE_URL` / `AGENTRUN_LLM_MODEL` / `AGENTRUN_LLM_API_KEY` from environment variables, the exact same 30-task benchmark can be re-run against any cloud reasoning model (e.g., GLM / DeepSeek / Claude / GPT) in one command for cross-model comparison.
+
+---
+
+## 6. Exact Reproduction Commands (WSL2 Ubuntu)
 
 ```bash
 cd /mnt/d/项目目录/AgentRun
 source ~/.venvs/agentrun/bin/activate
 
-# 1. Lint + full 26-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API)
+# 1. Lint + full 37-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API, coding ReAct, 30-task sanity, CodeAtlas gateway)
 ruff check src tests bench
 pytest -v
 
@@ -91,4 +116,11 @@ python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliabili
 
 # 4. Re-run large-scale stress (100k CSV, 8-worker API storm) & external SIGKILL chaos suite
 python bench/stress_chaos.py --output-json docs/benchmarks/m4_stress_chaos_results.json
+
+# 5. Re-run 30-task coding benchmark against Ollama or any OpenAI-compatible LLM
+python bench/benchmark_coding.py \
+  --llm-base-url http://172.21.32.1:11434/v1 \
+  --llm-model qwen2.5:7b-instruct \
+  --limit 30 --max-turns 10 --compact-threshold 2500 \
+  --output-json docs/benchmarks/coding_30tasks_qwen7b_v2.json
 ```

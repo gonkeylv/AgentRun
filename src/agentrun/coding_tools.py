@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
 import fnmatch
 import hashlib
@@ -14,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from agentrun.codeatlas_tool import CodeAtlasGatewayTool
 from agentrun.models import SandboxLimits, ToolCall, ToolResult
 from agentrun.sandbox import SandboxExecutor, truncate_utf8
 
@@ -57,6 +59,24 @@ def resolve_repo_path(repo_root: Path, rel_path: str, *, allow_root: bool = Fals
     if not candidate.is_relative_to(root_resolved):
         raise PathJailError(f"Symlink or path escapes workspace jail: '{rel_path}'")
     return candidate
+
+
+def _check_python_syntax(rel_posix: str, content: str) -> str | None:
+    """Validate Python syntax via ast.parse before writing to prevent file corruption."""
+    if not rel_posix.endswith(".py"):
+        return None
+    try:
+        ast.parse(content, filename=rel_posix)
+    except SyntaxError as exc:
+        return f"Line {exc.lineno}: {exc.msg}"
+    return None
+
+
+def _format_numbered_preview(rel_posix: str, content: str, max_lines: int = 80) -> str:
+    lines = content.splitlines()
+    shown = [f"{i}: {lines[i - 1]}" for i in range(1, min(len(lines), max_lines) + 1)]
+    suffix = f"\n... ({len(lines) - max_lines} more lines)" if len(lines) > max_lines else ""
+    return f"# Updated {rel_posix} ({len(lines)} lines)\n" + "\n".join(shown) + suffix
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
@@ -116,7 +136,7 @@ class RunPytestArgs(BaseModel):
         description="Optional test path (e.g. 'tests/test_public.py'); empty runs all tests.",
     )
     keyword: str = Field(default="", max_length=120, description="Optional pytest -k filter.")
-    maxfail: int = Field(default=5, ge=1, le=50)
+    maxfail: int = Field(default=5, description="Stop after N failures (<=0 defaults to 5).")
 
 
 class FinishTaskArgs(BaseModel):
@@ -125,6 +145,44 @@ class FinishTaskArgs(BaseModel):
     )
 
 
+def _try_indent_preserving_replace(
+    original: str, old_text: str, new_text: str
+) -> tuple[str | None, int]:
+    """Fallback matcher when an LLM omits shared leading indentation in old_text."""
+    import textwrap
+
+    orig_lines = original.splitlines(keepends=True)
+    old_lines = textwrap.dedent(old_text).splitlines()
+    new_lines_dedented = textwrap.dedent(new_text).splitlines()
+    if not old_lines or not orig_lines:
+        return None, 0
+
+    window = len(old_lines)
+    match_indices: list[tuple[int, str]] = []
+    for i in range(len(orig_lines) - window + 1):
+        chunk = orig_lines[i : i + window]
+        chunk_stripped = [ln.rstrip("\r\n") for ln in chunk]
+        non_empty = [ln for ln in chunk_stripped if ln.strip()]
+        if not non_empty:
+            continue
+        base_indent = min(len(ln) - len(ln.lstrip(" \t")) for ln in non_empty)
+        indent_str = non_empty[0][:base_indent]
+        normalized = [
+            ln[base_indent:] if len(ln) >= base_indent else ln.lstrip(" \t")
+            for ln in chunk_stripped
+        ]
+        if normalized == old_lines:
+            match_indices.append((i, indent_str))
+
+    if len(match_indices) != 1:
+        return None, len(match_indices)
+
+    start_i, indent_str = match_indices[0]
+    reindented = [
+        (f"{indent_str}{ln}\n" if ln.strip() else "\n") for ln in new_lines_dedented
+    ]
+    updated_lines = orig_lines[:start_i] + reindented + orig_lines[start_i + window :]
+    return "".join(updated_lines), 1
 class PatchSummary(BaseModel):
     """Unified git-compatible patch computed between original and modified repository snapshots."""
 
@@ -294,10 +352,12 @@ class CodingToolRegistry:
         *,
         max_output_bytes: int = 8192,
         protect_tests: bool = False,
+        codeatlas_gateway: CodeAtlasGatewayTool | None = None,
     ) -> None:
         self.sandbox = sandbox
         self.max_output_bytes = max_output_bytes
         self.protect_tests = protect_tests
+        self.codeatlas_gateway = codeatlas_gateway
 
     def describe_openai_tools(self) -> list[dict[str, Any]]:
         """Export tool definitions in OpenAI function-calling format."""
@@ -313,6 +373,8 @@ class CodingToolRegistry:
                     },
                 }
             )
+        if self.codeatlas_gateway is not None:
+            tools.append(self.codeatlas_gateway.describe_openai_tool())
         return tools
 
     def execute(
@@ -327,6 +389,11 @@ class CodingToolRegistry:
         """Validate and execute a coding tool call. Never raises."""
         started = time.monotonic()
         name = tool_call.tool_name
+        if (
+            name == CodeAtlasGatewayTool.TOOL_NAME
+            and self.codeatlas_gateway is not None
+        ):
+            return self.codeatlas_gateway.execute(tool_call)
         if name not in self._SCHEMAS:
             return ToolResult(
                 call_id=tool_call.call_id,
@@ -519,19 +586,34 @@ class CodingToolRegistry:
             )
 
         original = target.read_text(encoding="utf-8")
-        count = original.count(args.old_text)
+        # Strip accidental line-number prefixes (e.g. '7: ') copied from read_file output
+        cleaned_old = args.old_text
+        if cleaned_old not in original and re.match(r"^\d+:\s", cleaned_old):
+            cleaned_old = re.sub(r"(?m)^\d+:\s?", "", cleaned_old)
+            cleaned_new = re.sub(r"(?m)^\d+:\s?", "", args.new_text)
+        else:
+            cleaned_new = args.new_text
+
+        count = original.count(cleaned_old)
+        mode_label = f"{count if args.replace_all else 1} replacement"
         if count == 0:
-            return ToolResult(
-                call_id=tool_call.call_id,
-                tool_name=tool_call.tool_name,
-                ok=False,
-                error_code="EDIT_NOT_FOUND",
-                error_message=(
-                    f"Target snippet not found in '{args.path}'. "
-                    "Read the file first and match whitespace exactly."
-                ),
+            fuzzy_updated, fuzzy_matches = _try_indent_preserving_replace(
+                original, cleaned_old, cleaned_new
             )
-        if count > 1 and not args.replace_all:
+            if fuzzy_updated is None or fuzzy_matches != 1:
+                return ToolResult(
+                    call_id=tool_call.call_id,
+                    tool_name=tool_call.tool_name,
+                    ok=False,
+                    error_code="EDIT_NOT_FOUND",
+                    error_message=(
+                        f"Target snippet not found in '{args.path}'. "
+                        "Read the file and match lines (or use write_file to rewrite)."
+                    ),
+                )
+            updated = fuzzy_updated
+            mode_label = "1 indent-normalized replacement"
+        elif count > 1 and not args.replace_all:
             return ToolResult(
                 call_id=tool_call.call_id,
                 tool_name=tool_call.tool_name,
@@ -542,19 +624,39 @@ class CodingToolRegistry:
                     "Provide more surrounding context or set replace_all=true."
                 ),
             )
+        else:
+            updated = (
+                original.replace(cleaned_old, cleaned_new)
+                if args.replace_all
+                else original.replace(cleaned_old, cleaned_new, 1)
+            )
 
-        updated = (
-            original.replace(args.old_text, args.new_text)
-            if args.replace_all
-            else original.replace(args.old_text, args.new_text, 1)
-        )
+        syn_err = _check_python_syntax(rel_posix, updated)
+        if syn_err is not None:
+            return ToolResult(
+                call_id=tool_call.call_id,
+                tool_name=tool_call.tool_name,
+                ok=False,
+                error_code="SYNTAX_ERROR",
+                error_message=(
+                    f"Edit rejected (file unchanged) due to Python SyntaxError: {syn_err}. "
+                    "Fix indentation/syntax and retry."
+                ),
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
         _atomic_write_text(target, updated)
+        preview = _format_numbered_preview(rel_posix, updated)
+        out, trunc = truncate_utf8(
+            f"Updated '{rel_posix}' ({mode_label}).\n{preview}", self.max_output_bytes
+        )
         return ToolResult(
             call_id=tool_call.call_id,
             tool_name=tool_call.tool_name,
             ok=True,
             exit_code=0,
-            output=f"Updated '{rel_posix}' ({count if args.replace_all else 1} replacement).",
+            output=out,
+            truncated=trunc,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
@@ -571,13 +673,32 @@ class CodingToolRegistry:
                 error_code="PROTECTED_TEST_FILE",
                 error_message=f"Writing protected test file is forbidden: '{rel_posix}'",
             )
+        syn_err = _check_python_syntax(rel_posix, args.content)
+        if syn_err is not None:
+            return ToolResult(
+                call_id=tool_call.call_id,
+                tool_name=tool_call.tool_name,
+                ok=False,
+                error_code="SYNTAX_ERROR",
+                error_message=(
+                    f"Write rejected (file unchanged) due to Python SyntaxError: {syn_err}. "
+                    "Fix syntax and retry."
+                ),
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
         _atomic_write_text(target, args.content)
+        preview = _format_numbered_preview(rel_posix, args.content)
+        out, trunc = truncate_utf8(
+            f"Wrote '{rel_posix}' ({len(args.content.encode('utf-8'))} bytes).\n{preview}",
+            self.max_output_bytes,
+        )
         return ToolResult(
             call_id=tool_call.call_id,
             tool_name=tool_call.tool_name,
             ok=True,
             exit_code=0,
-            output=f"Wrote '{rel_posix}' ({len(args.content.encode('utf-8'))} bytes).",
+            output=out,
+            truncated=trunc,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
@@ -609,6 +730,8 @@ class CodingToolRegistry:
             )
 
         # Mount an empty read-only input dir and mount repo_dir as /workspace/work
+        eff_maxfail = args.maxfail if 1 <= args.maxfail <= 50 else 5
+        eff_args = args.model_copy(update={"maxfail": eff_maxfail})
         empty_in = repo_dir.parent / ".empty-input"
         empty_in.mkdir(parents=True, exist_ok=True)
         exec_res = self.sandbox.run_python(
@@ -617,7 +740,7 @@ class CodingToolRegistry:
             work_dir=repo_dir,
             run_id=run_id,
             step_id=step_id,
-            env={"AGENTRUN_PYTEST_ARGS": args.model_dump_json()},
+            env={"AGENTRUN_PYTEST_ARGS": eff_args.model_dump_json()},
             limits=limits,
         )
 
@@ -655,25 +778,34 @@ class CodingToolRegistry:
             )
 
         if exec_res.exit_code != 0:
+            hint = ""
+            if exec_res.exit_code in (4, 5):
+                hint = "\n[Hint] No tests ran. Call run_pytest with {} (empty target and keyword)."
             return ToolResult(
                 call_id=tool_call.call_id,
                 tool_name=tool_call.tool_name,
                 ok=False,
                 exit_code=exec_res.exit_code,
-                output=out,
+                output=out + hint,
                 error_code="TESTS_FAILED",
-                error_message=out or f"pytest exited with code {exec_res.exit_code}.",
+                error_message=(out or f"pytest exited with code {exec_res.exit_code}.") + hint,
                 truncated=trunc or exec_res.truncated,
                 duration_ms=exec_res.duration_ms,
                 container_name=exec_res.container_name,
             )
 
+        pass_hint = ""
+        if not args.target and not args.keyword:
+            pass_hint = (
+                "\n[All public tests passed! Verify all goal requirements and edge cases, "
+                "then call `finish`.]"
+            )
         return ToolResult(
             call_id=tool_call.call_id,
             tool_name=tool_call.tool_name,
             ok=True,
             exit_code=0,
-            output=out,
+            output=out + pass_hint,
             truncated=trunc or exec_res.truncated,
             duration_ms=exec_res.duration_ms,
             container_name=exec_res.container_name,

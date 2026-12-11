@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from agentrun.codeatlas_tool import CodeAtlasGatewayTool
 from agentrun.coding_tools import (
     CodingToolRegistry,
     _iter_repo_files,
@@ -142,15 +143,17 @@ def _system_prompt(protect_tests: bool) -> str:
     return (
         "You are AgentRun, an autonomous Coding Agent executing inside an isolated sandbox.\n"
         "Workflow:\n"
-        "1. Inspect the repository with `list_files`, `grep_code`, and `read_file`.\n"
-        "2. Run `run_pytest` to reproduce failing tests and inspect tracebacks.\n"
-        "3. Apply minimal, accurate fixes with `edit_file` (or `write_file`).\n"
-        "4. Re-run `run_pytest` until all tests pass, then call `finish` with a concise summary.\n"
+        "1. Repository files are ALREADY listed in the user prompt—skip `list_files` and go "
+        "straight to `read_file` on the target source file.\n"
+        "2. Run `run_pytest` with `{}` (no filters) to reproduce failures.\n"
+        "3. Apply a clean fix with `edit_file` (or `write_file` to rewrite a small file).\n"
+        "4. Re-run `run_pytest` with `{}`. Once ALL tests pass and edge cases are covered, "
+        "immediately call `finish` with a concise summary.\n"
         "Rules:\n"
         f"{test_rule}"
-        "- Always read a file before editing it so your `old_text` matches exactly.\n"
+        "- Do NOT copy line-number prefixes (like '7: ') into `edit_file`.\n"
         "- Fix the general root cause and edge cases; never hardcode test values.\n"
-        "- If a tool returns an error, inspect the error message and self-correct on the next turn."
+        "- Never repeat an identical tool call that already succeeded or failed."
     )
 
 
@@ -171,6 +174,7 @@ class CodingReActRunner:
         keep_recent_messages: int = 4,
         protect_tests: bool = True,
         fault_injector: ReActFaultInjector | None = None,
+        codeatlas_gateway: CodeAtlasGatewayTool | None = None,
     ) -> None:
         self.store = store
         self.sandbox = sandbox
@@ -179,7 +183,10 @@ class CodingReActRunner:
         self.work_root.mkdir(parents=True, exist_ok=True)
         self.limits = limits or SandboxLimits(timeout_seconds=30.0)
         self.tools = CodingToolRegistry(
-            sandbox, max_output_bytes=self.limits.max_output_bytes, protect_tests=protect_tests
+            sandbox,
+            max_output_bytes=self.limits.max_output_bytes,
+            protect_tests=protect_tests,
+            codeatlas_gateway=codeatlas_gateway,
         )
         self.verifier = verifier or CodingVerifier(
             sandbox, limits=self.limits, disallow_test_edits=protect_tests
@@ -579,7 +586,7 @@ class CodingReActRunner:
         last_error = ""
         agent_summary = ""
         final_verification: CodingVerificationResult | None = None
-        last_readonly_sig: str | None = None
+        seen_readonly_sigs: set[str] = set()
         turn = turns_done
 
         while turn < self.max_turns:
@@ -785,15 +792,14 @@ class CodingReActRunner:
                         step_id=f"turn_{turn}_{tc.tool_name}",
                         limits=step_limits,
                     )
-                    # Stuck-loop steering guard for repeated identical non-editing calls
+                    # Global stuck-loop steering guard across turns (resets after any file edit)
                     if tc.tool_name in ("list_files", "read_file", "grep_code", "run_pytest"):
                         sig = f"{tc.tool_name}:{json.dumps(tc.arguments, sort_keys=True)}"
-                        if sig == last_readonly_sig:
+                        if sig in seen_readonly_sigs:
                             nudge = (
-                                "\n\n[Loop Guard] You already executed this exact call with the "
-                                "same arguments. Try a DIFFERENT tool or arguments (e.g. "
-                                "`run_pytest` with empty target='', `read_file` on a source file, "
-                                "or `edit_file`)."
+                                "\n\n[Loop Guard] You already ran this exact call since the last "
+                                "edit. Do NOT repeat it—proceed to `edit_file`, `write_file`, "
+                                "`run_pytest({})`, or `finish`."
                             )
                             if res.ok:
                                 res = res.model_copy(update={"output": f"{res.output}{nudge}"})
@@ -802,9 +808,9 @@ class CodingReActRunner:
                                 res = res.model_copy(
                                     update={"error_message": f"{err_base}{nudge}"}
                                 )
-                        last_readonly_sig = sig
-                    else:
-                        last_readonly_sig = None
+                        seen_readonly_sigs.add(sig)
+                    elif tc.tool_name in ("edit_file", "write_file") and res.ok:
+                        seen_readonly_sigs.clear()
 
                     self.store.append_event(
                         run_id,

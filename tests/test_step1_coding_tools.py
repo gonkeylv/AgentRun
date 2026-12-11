@@ -246,3 +246,52 @@ def test_coding_verifier_valid_fix_tamper_detection_and_hidden_test_gate(tmp_pat
     p1 = extract_unified_patch(orig_repo, good_repo)
     p2 = extract_unified_patch(orig_repo, good_repo)
     assert p1.patch_sha256 == p2.patch_sha256
+
+
+def test_harness_v2_ast_syntax_guard_and_indent_normalized_edit(tmp_path: Path) -> None:
+    repo, _ = _make_sample_buggy_repo(tmp_path)
+    tools = CodingToolRegistry(DockerSandbox())
+    target_file = repo / "src" / "paginator.py"
+    before = target_file.read_text(encoding="utf-8")
+
+    # 1. Broken Python syntax edit is rejected atomically by AST syntax guard (file untouched!)
+    r_syn = tools.execute(
+        ToolCall(
+            call_id="syn1",
+            tool_name="edit_file",
+            arguments={
+                "path": "src/paginator.py",
+                "old_text": "    start = page * page_size",
+                "new_text": "    start = (page - 1 * page_size",
+            },
+        ),
+        repo_dir=repo,
+        run_id="hv2",
+        step_id="syn",
+    )
+    assert r_syn.ok is False
+    assert r_syn.error_code == "SYNTAX_ERROR"
+    assert target_file.read_text(encoding="utf-8") == before
+
+    # 2. Dedented snippet (omitting 4 leading spaces) is cleanly matched & re-indented
+    r_fuzzy = tools.execute(
+        ToolCall(
+            call_id="fuz1",
+            tool_name="edit_file",
+            arguments={
+                "path": "src/paginator.py",
+                "old_text": "start = page * page_size\nreturn items[start : start + page_size]",
+                "new_text": (
+                    "start = (page - 1) * page_size\n"
+                    "return items[start : start + page_size]"
+                ),
+            },
+        ),
+        repo_dir=repo,
+        run_id="hv2",
+        step_id="fuzzy",
+    )
+    assert r_fuzzy.ok is True
+    assert "indent-normalized" in r_fuzzy.output
+    assert "    start = (page - 1) * page_size" in target_file.read_text(encoding="utf-8")
+
