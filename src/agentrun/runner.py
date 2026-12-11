@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from typing import Literal
 
 from agentrun.models import (
     ArtifactRecord,
+    ExecutionPlan,
     RunResult,
     RunStatus,
     SandboxLimits,
@@ -23,6 +25,8 @@ from agentrun.models import (
 from agentrun.planner import Planner
 from agentrun.sandbox import SandboxExecutor
 from agentrun.storage import (
+    BudgetRecord,
+    RunRecord,
     SQLiteStore,
     compute_file_sha256,
     compute_step_input_hash,
@@ -309,8 +313,49 @@ class AgentRunner:
             shutil.rmtree(stage_root, ignore_errors=True)
 
 
+class _LeaseHeartbeat:
+    """Background daemon thread renewing a worker's SQLite lease while executing a run."""
+
+    def __init__(
+        self,
+        store: SQLiteStore,
+        run_id: str,
+        worker_id: str,
+        lease_seconds: float,
+    ) -> None:
+        self._store = store
+        self._run_id = run_id
+        self._worker_id = worker_id
+        self._lease_seconds = lease_seconds
+        self._interval = max(0.5, lease_seconds / 3.0)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.lost_lease = False
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                ok = self._store.renew_lease(
+                    self._run_id, self._worker_id, lease_seconds=self._lease_seconds
+                )
+                if not ok:
+                    self.lost_lease = True
+                    return
+            except Exception:
+                continue
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+
 class DurableRunner:
-    """SQLite WAL-backed durable execution engine with checkpoints, self-healing, and replay."""
+    """SQLite WAL-backed durable execution engine with checkpoints, self-healing, and budgets."""
 
     def __init__(
         self,
@@ -322,6 +367,7 @@ class DurableRunner:
         verifier: ArtifactVerifier | None = None,
         limits: SandboxLimits | None = None,
         fault_injector: FaultInjector | None = None,
+        step_token_cost: int = 0,
     ) -> None:
         self.store = store
         self.sandbox = sandbox
@@ -332,6 +378,7 @@ class DurableRunner:
         self.verifier = verifier or ArtifactVerifier()
         self.limits = limits or SandboxLimits()
         self.fault_injector = fault_injector
+        self.step_token_cost = step_token_cost
 
     def submit(
         self,
@@ -401,14 +448,91 @@ class DurableRunner:
                 return False
         return True
 
-    def execute_run(self, run_id: str) -> RunResult:
-        """Execute or resume a persisted run to completion."""
+    def _write_budget_handoff(
+        self,
+        *,
+        run: RunRecord,
+        plan: ExecutionPlan | None,
+        work_dir: Path,
+        output_dir: Path,
+        reason: str,
+        budget: BudgetRecord,
+        completed_steps: list[StepExecutionRecord],
+        blocked_step_id: str | None,
+    ) -> list[ArtifactRecord]:
+        """Preserve committed intermediate artifacts and emit HANDOFF.md on budget stop-loss."""
+        partial_dir = output_dir / "partial"
+        partial_dir.mkdir(parents=True, exist_ok=True)
+
+        preserved: list[ArtifactRecord] = []
+        staged_records = self.store.get_artifacts(run.run_id, stage="staged")
+        for rec in staged_records:
+            src = work_dir / rec.name
+            if src.is_file():
+                dst = partial_dir / rec.name
+                _atomic_copy_file(src, dst)
+                preserved.append(
+                    ArtifactRecord(
+                        name=rec.name,
+                        path=str(dst),
+                        sha256=compute_file_sha256(dst),
+                        size_bytes=dst.stat().st_size,
+                    )
+                )
+
+        completed_ids = {s.step_id for s in completed_steps if s.status == StepStatus.SUCCEEDED}
+        remaining_ids = (
+            [s.step_id for s in plan.steps if s.step_id not in completed_ids]
+            if plan is not None
+            else []
+        )
+        lines = [
+            f"# AgentRun Budget Handoff — `{run.run_id}`",
+            "",
+            f"- **Status**: `{RunStatus.BUDGET_EXCEEDED.value}`",
+            f"- **Stop-Loss Reason**: `{reason}`",
+            f"- **Blocked Step**: `{blocked_step_id or 'planning'}`",
+            f"- **Calls Used**: `{budget.used_calls} / {budget.max_calls}`",
+            f"- **Tokens Used**: `{budget.used_tokens} / {budget.max_tokens}`",
+            f"- **Deadline Epoch**: `{budget.deadline_epoch}`",
+            "",
+            "## Committed Intermediate Artifacts",
+            "",
+        ]
+        if preserved:
+            for art in preserved:
+                lines.append(
+                    f"- `{art.name}` (`{art.size_bytes}` bytes, sha256=`{art.sha256[:12]}...`) "
+                    f"-> `{art.path}`"
+                )
+        else:
+            lines.append("- None committed before stop-loss.")
+
+        lines.extend(["", "## Remaining Pending Steps", ""])
+        if remaining_ids:
+            for sid in remaining_ids:
+                lines.append(f"- `{sid}`")
+        else:
+            lines.append("- None.")
+
+        handoff_path = output_dir / "HANDOFF.md"
+        _atomic_write_text(handoff_path, "\n".join(lines) + "\n")
+        return preserved
+
+    def execute_run(
+        self,
+        run_id: str,
+        *,
+        worker_id: str | None = None,
+        lease_seconds: float = 30.0,
+    ) -> RunResult:
+        """Execute or resume a persisted run to completion with budget & lease enforcement."""
         started = time.monotonic()
         run = self.store.get_run(run_id)
         if run is None:
             raise KeyError(f"Unknown run_id: {run_id}")
 
-        if run.status == RunStatus.SUCCEEDED:
+        if run.status in (RunStatus.SUCCEEDED, RunStatus.BUDGET_EXCEEDED):
             steps_out = [
                 StepExecutionRecord(
                     step_id=s.step_id,
@@ -422,7 +546,7 @@ class DurableRunner:
             ]
             return RunResult(
                 run_id=run_id,
-                status=RunStatus.SUCCEEDED,
+                status=run.status,
                 goal=run.goal,
                 input_file=run.input_file,
                 plan=run.plan,
@@ -431,8 +555,24 @@ class DurableRunner:
                 artifacts=self.store.get_artifacts(run_id, stage="published"),
                 output_dir=run.output_dir,
                 duration_ms=int((time.monotonic() - started) * 1000),
+                error=run.error,
             )
 
+        heartbeat: _LeaseHeartbeat | None = None
+        if worker_id is not None:
+            heartbeat = _LeaseHeartbeat(self.store, run_id, worker_id, lease_seconds)
+            heartbeat.start()
+
+        try:
+            return self._execute_run_inner(run=run, started=started)
+        finally:
+            if heartbeat is not None:
+                heartbeat.stop()
+            if worker_id is not None:
+                self.store.release_lease(run_id, worker_id)
+
+    def _execute_run_inner(self, *, run: RunRecord, started: float) -> RunResult:
+        run_id = run.run_id
         input_csv = Path(run.input_file)
         output_dir = Path(run.output_dir)
         run_workspace = Path(run.work_dir)
@@ -447,6 +587,43 @@ class DurableRunner:
 
         # Heal any dangling tool_call from a crashed prior worker
         transcript = self._heal_dangling_calls_if_any(run_id)
+
+        # Enforce deadline before planning if run already expired
+        pre_budget = self.store.get_budget(run_id)
+        if (
+            pre_budget is not None
+            and pre_budget.deadline_epoch is not None
+            and time.time() >= pre_budget.deadline_epoch
+        ):
+            preserved = self._write_budget_handoff(
+                run=run,
+                plan=run.plan,
+                work_dir=work_dir,
+                output_dir=output_dir,
+                reason="DEADLINE_EXCEEDED",
+                budget=pre_budget,
+                completed_steps=[],
+                blocked_step_id=None,
+            )
+            err = "Budget exceeded before planning: DEADLINE_EXCEEDED"
+            self.store.update_run_status(
+                run_id,
+                RunStatus.BUDGET_EXCEEDED,
+                error=err,
+                event_type="budget_exceeded",
+                event_payload={"reason": "DEADLINE_EXCEEDED", "step_id": None},
+            )
+            return RunResult(
+                run_id=run_id,
+                status=RunStatus.BUDGET_EXCEEDED,
+                goal=run.goal,
+                input_file=run.input_file,
+                plan=run.plan,
+                artifacts=preserved,
+                output_dir=str(output_dir),
+                duration_ms=int((time.monotonic() - started) * 1000),
+                error=err,
+            )
 
         # Load persisted plan or invoke planner once
         if run.plan is not None:
@@ -517,6 +694,91 @@ class DurableRunner:
                 )
                 continue
 
+            # Atomic persistent budget pre-debit before launching any container
+            allowed, deny_reason, budget_snap = self.store.reserve_budget(
+                run_id,
+                call_delta=1,
+                token_delta=self.step_token_cost,
+                step_id=step.step_id,
+            )
+            if not allowed:
+                reason = deny_reason or "BUDGET_EXCEEDED"
+                preserved = self._write_budget_handoff(
+                    run=run,
+                    plan=plan,
+                    work_dir=work_dir,
+                    output_dir=output_dir,
+                    reason=reason,
+                    budget=budget_snap,
+                    completed_steps=step_records,
+                    blocked_step_id=step.step_id,
+                )
+                err = f"Budget exceeded before step '{step.step_id}': {reason}"
+                self.store.update_run_status(
+                    run_id,
+                    RunStatus.BUDGET_EXCEEDED,
+                    error=err,
+                    event_type="budget_exceeded",
+                    event_payload={
+                        "reason": reason,
+                        "step_id": step.step_id,
+                        "used_calls": budget_snap.used_calls,
+                        "max_calls": budget_snap.max_calls,
+                        "used_tokens": budget_snap.used_tokens,
+                        "max_tokens": budget_snap.max_tokens,
+                    },
+                )
+                return RunResult(
+                    run_id=run_id,
+                    status=RunStatus.BUDGET_EXCEEDED,
+                    goal=run.goal,
+                    input_file=run.input_file,
+                    plan=plan,
+                    steps=step_records,
+                    artifacts=preserved,
+                    output_dir=str(output_dir),
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    error=err,
+                )
+
+            # Cap container timeout to remaining run deadline when deadline is configured
+            step_limits = self.limits
+            if budget_snap.deadline_epoch is not None:
+                remaining = budget_snap.deadline_epoch - time.time()
+                if remaining <= 0.05:
+                    preserved = self._write_budget_handoff(
+                        run=run,
+                        plan=plan,
+                        work_dir=work_dir,
+                        output_dir=output_dir,
+                        reason="DEADLINE_EXCEEDED",
+                        budget=budget_snap,
+                        completed_steps=step_records,
+                        blocked_step_id=step.step_id,
+                    )
+                    err = f"Budget exceeded before step '{step.step_id}': DEADLINE_EXCEEDED"
+                    self.store.update_run_status(
+                        run_id,
+                        RunStatus.BUDGET_EXCEEDED,
+                        error=err,
+                        event_type="budget_exceeded",
+                        event_payload={"reason": "DEADLINE_EXCEEDED", "step_id": step.step_id},
+                    )
+                    return RunResult(
+                        run_id=run_id,
+                        status=RunStatus.BUDGET_EXCEEDED,
+                        goal=run.goal,
+                        input_file=run.input_file,
+                        plan=plan,
+                        steps=step_records,
+                        artifacts=preserved,
+                        output_dir=str(output_dir),
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        error=err,
+                    )
+                if remaining < step_limits.timeout_seconds:
+                    step_limits = step_limits.model_copy(update={"timeout_seconds": remaining})
+
             next_attempt = (ckpt.attempt_count + 1) if ckpt is not None else 1
             attempt_call = step.tool_call.model_copy(
                 update={
@@ -560,7 +822,7 @@ class DurableRunner:
                     work_dir=step_tmp_dir,
                     run_id=run_id,
                     step_id=step.step_id,
-                    limits=self.limits,
+                    limits=step_limits,
                 )
                 self.store.record_tool_result_event(
                     run_id=run_id,
@@ -584,6 +846,44 @@ class DurableRunner:
                         tool_result=tool_res,
                         produced_artifacts=[],
                     )
+                    # Check if container timeout coincided with run deadline expiry
+                    deadline_hit = (
+                        tool_res.error_code == "SANDBOX_TIMEOUT"
+                        and budget_snap.deadline_epoch is not None
+                        and time.time() >= budget_snap.deadline_epoch
+                    )
+                    if deadline_hit:
+                        preserved = self._write_budget_handoff(
+                            run=run,
+                            plan=plan,
+                            work_dir=work_dir,
+                            output_dir=output_dir,
+                            reason="DEADLINE_EXCEEDED",
+                            budget=budget_snap,
+                            completed_steps=step_records,
+                            blocked_step_id=step.step_id,
+                        )
+                        err = f"Budget exceeded during step '{step.step_id}': DEADLINE_EXCEEDED"
+                        self.store.update_run_status(
+                            run_id,
+                            RunStatus.BUDGET_EXCEEDED,
+                            error=err,
+                            event_type="budget_exceeded",
+                            event_payload={"reason": "DEADLINE_EXCEEDED", "step_id": step.step_id},
+                        )
+                        return RunResult(
+                            run_id=run_id,
+                            status=RunStatus.BUDGET_EXCEEDED,
+                            goal=run.goal,
+                            input_file=run.input_file,
+                            plan=plan,
+                            steps=step_records,
+                            artifacts=preserved,
+                            output_dir=str(output_dir),
+                            duration_ms=int((time.monotonic() - started) * 1000),
+                            error=err,
+                        )
+
                     err = tool_res.error_message or (
                         f"Step '{step.step_id}' did not produce expected artifacts: "
                         f"{step.expected_artifacts}"

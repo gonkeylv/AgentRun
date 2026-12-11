@@ -803,14 +803,245 @@ class SQLiteStore(RunStore):
             ).fetchone()
             if row is None:
                 return None
-            return BudgetRecord(
-                run_id=row["run_id"],
-                max_calls=row["max_calls"],
-                used_calls=row["used_calls"],
-                max_tokens=row["max_tokens"],
-                used_tokens=row["used_tokens"],
-                deadline_epoch=row["deadline_epoch"],
-                updated_at=row["updated_at"],
-            )
+            return self._row_to_budget(row)
         finally:
             conn.close()
+
+    @staticmethod
+    def _row_to_budget(row: sqlite3.Row) -> BudgetRecord:
+        return BudgetRecord(
+            run_id=row["run_id"],
+            max_calls=row["max_calls"],
+            used_calls=row["used_calls"],
+            max_tokens=row["max_tokens"],
+            used_tokens=row["used_tokens"],
+            deadline_epoch=row["deadline_epoch"],
+            updated_at=row["updated_at"],
+        )
+
+    def claim_next_run(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: float = 30.0,
+    ) -> RunRecord | None:
+        """Atomically claim the oldest pending run or an expired running lease."""
+        now_epoch = time.time()
+        expires_at = now_epoch + lease_seconds
+        now_iso = _utc_now_iso()
+
+        with self._transaction(immediate=True) as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM runs
+                WHERE status = ?
+                   OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
+                ORDER BY
+                    CASE WHEN status = ? THEN 0 ELSE 1 END,
+                    created_at ASC
+                LIMIT 1
+                """,
+                (
+                    RunStatus.PENDING.value,
+                    RunStatus.RUNNING.value,
+                    now_epoch,
+                    RunStatus.PENDING.value,
+                ),
+            ).fetchone()
+            if row is None:
+                return None
+
+            run_id = str(row["run_id"])
+            prev_status = str(row["status"])
+            prev_owner = row["lease_owner"]
+            reclaimed = prev_status == RunStatus.RUNNING.value and prev_owner is not None
+
+            conn.execute(
+                """
+                UPDATE runs
+                SET status = ?,
+                    lease_owner = ?,
+                    lease_expires_at = ?,
+                    updated_at = ?
+                WHERE run_id = ?
+                """,
+                (RunStatus.RUNNING.value, worker_id, expires_at, now_iso, run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    "lease_reclaimed" if reclaimed else "lease_claimed",
+                    json.dumps(
+                        {
+                            "worker_id": worker_id,
+                            "previous_owner": prev_owner,
+                            "lease_expires_at": expires_at,
+                        }
+                    ),
+                    now_iso,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            assert updated is not None
+            return self._row_to_run(updated)
+
+    def renew_lease(
+        self,
+        run_id: str,
+        worker_id: str,
+        *,
+        lease_seconds: float = 30.0,
+    ) -> bool:
+        """Extend an active lease only if still owned by worker_id."""
+        expires_at = time.time() + lease_seconds
+        now_iso = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            cur = conn.execute(
+                """
+                UPDATE runs
+                SET lease_expires_at = ?, updated_at = ?
+                WHERE run_id = ? AND lease_owner = ? AND status = ?
+                """,
+                (expires_at, now_iso, run_id, worker_id, RunStatus.RUNNING.value),
+            )
+            return cur.rowcount == 1
+
+    def release_lease(self, run_id: str, worker_id: str) -> None:
+        """Clear lease fields if currently owned by worker_id."""
+        now_iso = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE runs
+                SET lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+                WHERE run_id = ? AND lease_owner = ?
+                """,
+                (now_iso, run_id, worker_id),
+            )
+
+    def count_pending_or_active_runs(self) -> int:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM runs WHERE status IN (?, ?)",
+                (RunStatus.PENDING.value, RunStatus.RUNNING.value),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+        finally:
+            conn.close()
+
+    def reserve_budget(
+        self,
+        run_id: str,
+        *,
+        call_delta: int = 1,
+        token_delta: int = 0,
+        step_id: str | None = None,
+    ) -> tuple[bool, str | None, BudgetRecord]:
+        """Atomically verify hard limits and pre-debit persistent call/token budget."""
+        now_epoch = time.time()
+        now_iso = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            row = conn.execute("SELECT * FROM budgets WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Budget record missing for run_id: {run_id}")
+            budget = self._row_to_budget(row)
+
+            if budget.deadline_epoch is not None and now_epoch >= budget.deadline_epoch:
+                return False, "DEADLINE_EXCEEDED", budget
+            if budget.used_calls + call_delta > budget.max_calls:
+                return False, "MAX_CALLS_EXCEEDED", budget
+            if (
+                budget.max_tokens is not None
+                and budget.used_tokens + token_delta > budget.max_tokens
+            ):
+                return False, "MAX_TOKENS_EXCEEDED", budget
+
+            new_calls = budget.used_calls + call_delta
+            new_tokens = budget.used_tokens + token_delta
+            conn.execute(
+                """
+                UPDATE budgets
+                SET used_calls = ?, used_tokens = ?, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (new_calls, new_tokens, now_iso, run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    step_id,
+                    "budget_debited",
+                    json.dumps(
+                        {
+                            "call_delta": call_delta,
+                            "token_delta": token_delta,
+                            "used_calls": new_calls,
+                            "max_calls": budget.max_calls,
+                            "used_tokens": new_tokens,
+                            "max_tokens": budget.max_tokens,
+                        }
+                    ),
+                    now_iso,
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM budgets WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            assert updated is not None
+            return True, None, self._row_to_budget(updated)
+
+    def record_token_usage(
+        self,
+        run_id: str,
+        tokens: int,
+        *,
+        step_id: str | None = None,
+    ) -> tuple[bool, BudgetRecord]:
+        """Persist actual LLM token usage and report whether max_tokens remains within limit."""
+        now_iso = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            row = conn.execute("SELECT * FROM budgets WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Budget record missing for run_id: {run_id}")
+            budget = self._row_to_budget(row)
+            new_tokens = budget.used_tokens + max(0, tokens)
+            conn.execute(
+                "UPDATE budgets SET used_tokens = ?, updated_at = ? WHERE run_id = ?",
+                (new_tokens, now_iso, run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    step_id,
+                    "tokens_recorded",
+                    json.dumps(
+                        {
+                            "tokens": tokens,
+                            "used_tokens": new_tokens,
+                            "max_tokens": budget.max_tokens,
+                        }
+                    ),
+                    now_iso,
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM budgets WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            assert updated is not None
+            out = self._row_to_budget(updated)
+            within_limit = out.max_tokens is None or out.used_tokens <= out.max_tokens
+            return within_limit, out
+
