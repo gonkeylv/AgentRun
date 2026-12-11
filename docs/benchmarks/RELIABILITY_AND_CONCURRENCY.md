@@ -1,0 +1,71 @@
+# AgentRun Reliability & Concurrency Benchmark Report
+
+> All numbers below are directly measured on this machine from reproducible scripts in `bench/` and automated tests in `tests/`. No values are extrapolated or fabricated.
+
+## 1. Test Environment & Workload Scope
+
+- **Date**: 2026-12-11
+- **Host Hardware**: Intel Core i7-13700H (14C/20T), 15.8 GB RAM, NVIDIA RTX 4060 Laptop (8 GiB VRAM)
+- **Runtime OS**: WSL2 Ubuntu 24.04.2 LTS (`Linux 5.15.167.4-microsoft-standard-WSL2`, ext4 on `D:\WSL\Ubuntu\ext4.vhdx`, `0 MB` C-drive Docker footprint)
+- **Container Engine**: Docker Engine `29.10.2` (native `docker-ce` inside WSL2)
+- **Python**: `3.12.3`
+- **Sandbox Image & Limits**: `agentrun-sandbox:latest` (`177 MB` disk usage, `python:3.12-slim`, non-root user), `--network none`, `--read-only`, `--cap-drop ALL`, `--cpus=1.0`, `--memory=512m`, `--pids-limit=128`
+- **Benchmark Workload**: 3-step deterministic CSV analysis pipeline (`inspect_csv` -> `analyze_csv` -> `generate_summary`) on `examples/orders_sample.csv` (20 rows, 2 duplicate IDs, 1 missing region, 1 missing amount, 1 negative amount, 2 high-value outliers), with host-side independent verification and atomic publication (`ReplayPlanner` for deterministic benchmarks; Ollama `qwen2.5:7b-instruct` separately verified end-to-end).
+
+---
+
+## 2. Multi-Worker Concurrency Scaling (`bench/benchmark_m3.py`)
+
+Each concurrency level executes **12 queued tasks** (`36` container steps per level; **36 runs / 108 isolated containers** across levels `1 / 2 / 4`) consumed by independent OS worker processes using SQLite WAL transactional leases (`docs/benchmarks/m3_concurrency_results.json`).
+
+| Concurrency (Workers) | Tasks Succeeded | Wall Time (s) | Throughput (runs/min) | Throughput (steps/min) | Speedup | Queue Wait P50 / P95 (ms) | E2E Latency P50 / P95 (ms) | Duplicate Publications | Leaked Containers | Worker Task Split |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **1** | 12 / 12 | 20.57 | 35.01 | 105.03 | 1.00× | 7,174.7 / 15,620.0 | 7,361.6 / 17,351.5 | **0** | **0** | `12` |
+| **2** | 12 / 12 | 11.42 | 63.03 | 189.08 | **1.80×** | 4,075.5 / 9,716.3 | 5,975.6 / 11,383.1 | **0** | **0** | `6 / 6` |
+| **4** | 12 / 12 | 6.37 | 113.11 | 339.32 | **3.23×** | 2,326.7 / 4,425.7 | 4,295.6 / 6,313.3 | **0** | **0** | `3 / 3 / 3 / 3` |
+
+**Key observations**:
+- Scaling from `1` to `4` worker processes increased throughput by **3.23×** (`35.01 -> 113.11 runs/min`, `105.03 -> 339.32 steps/min`) and reduced end-to-end P95 latency by **63.6%** (`17,351.5 ms -> 6,313.3 ms`).
+- Queue claiming via SQLite WAL `BEGIN IMMEDIATE` achieved exact load balance (`6/6` at `c=2`, `3/3/3/3` at `c=4`) with **0 duplicate publications** and **0 leaked containers**.
+
+---
+
+## 3. Fault Injection & Crash Recovery Matrix (`bench/benchmark_reliability.py`)
+
+Each scenario kills a real child Worker subprocess abruptly via `os._exit(137)` (no `finally` blocks executed), then launches a fresh Worker subprocess to recover from SQLite WAL + persistent workspace (`docs/benchmarks/m4_reliability_results.json`).
+
+| Fault Injection Point | Target Step | Crash Exit | Recovered | Byte-Exact Match vs Baseline | Dangling Calls After Recovery | Healed Calls | Checkpoint Skips | Step Attempts (`s1 / s2 / s3`) | Leaked Containers |
+| --- | --- | ---: | :---: | :---: | ---: | ---: | ---: | --- | ---: |
+| `after_tool_call_before_tool_result` | `step_2_analyze` | `137` | **PASS** | **100%** | `0` | `1` | `1` (`s1`) | `1 / 2 / 1` | `0` |
+| `after_step_artifact_staged_before_commit` | `step_2_analyze` | `137` | **PASS** | **100%** | `0` | `0` | `1` (`s1`) | `1 / 2 / 1` | `0` |
+| `after_step_commit_before_next_step` | `step_1_inspect` | `137` | **PASS** | **100%** | `0` | `0` | `1` (`s1`) | `1 / 1 / 1` | `0` |
+| `after_final_publish_before_run_commit` | *(run final)* | `137` | **PASS** | **100%** | `0` | `0` | `3` (`s1,s2,s3`) | `1 / 1 / 1` | `0` |
+
+Additional automated reliability & safety verifications (`pytest -v`: **24 / 24 passed**, `ruff`: **0 warnings**):
+- **Concurrent Idempotency** (`bench/benchmark_reliability.py`): `16` concurrent threads submitting identical `request_key` -> **`1` distinct `run_id`**, `1` created, `15` deduplicated.
+- **Expired-Lease Worker Takeover** (`tests/test_m3_workers_and_budgets.py`): Worker 1 (`lease=2s`) killed with `os._exit(137)` after committing Step 1 -> Worker 2 detects lease expiry, records `lease_reclaimed`, skips Step 1 (`attempt_count=1`), completes Steps 2 & 3 with `0` container leaks.
+- **Persistent Hard Budgets** (`tests/test_m3_workers_and_budgets.py`):
+  - `max_calls=2` persisted across `os._exit(137)` restart -> `used_calls` continues from `1 -> 2`, triggers `BUDGET_EXCEEDED` before Step 3, preserves `partial/checks.json`, `partial/report.json`, and `HANDOFF.md`.
+  - `max_tokens=150` (`100`/step) triggers `MAX_TOKENS_EXCEEDED` before Step 2 and preserves `partial/checks.json` + `HANDOFF.md`.
+  - `deadline_seconds=2.5` caps running container timeout, kills 30s sleep container, marks `DEADLINE_EXCEEDED`, `0` leaked containers.
+- **Sandbox Security Boundaries** (`tests/test_sandbox_security.py`): Verified `:ro` input protection, `--read-only` rootfs protection, `--network none` block, timeout forced kill, `64m` OOM kill (`SANDBOX_OOM`), and `--pids-limit=24` thread-storm block — all with `0` leaked containers.
+- **Real LLM End-to-End** (Ollama `qwen2.5:7b-instruct`): Autonomously planned 3-step workflow, executed in Docker sandboxes, passed host-side independent verification (`verified: true`, `50.02 s` including cold model load).
+
+---
+
+## 4. Exact Reproduction Commands (WSL2 Ubuntu)
+
+```bash
+cd /mnt/d/项目目录/AgentRun
+source ~/.venvs/agentrun/bin/activate
+
+# 1. Lint + full 24-test suite (unit, sandbox security, crash recovery, workers, budgets, API)
+ruff check src tests bench
+pytest -v
+
+# 2. Re-run concurrency 1/2/4 benchmark (12 tasks/level)
+python bench/benchmark_m3.py --tasks 12 --levels 1 2 4 --output-json docs/benchmarks/m3_concurrency_results.json
+
+# 3. Re-run 4-point fault recovery + 16-thread idempotency matrix
+python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliability_results.json
+```

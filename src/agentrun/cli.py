@@ -242,6 +242,16 @@ def _cmd_worker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from agentrun.api import create_app
+
+    app = create_app(data_dir=Path(args.data_dir))
+    uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
 def _add_runtime_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mode", choices=["replay", "llm"], default="replay")
     parser.add_argument("--plan", default=None, help="Optional ReplayPlanner JSON plan path.")
@@ -328,6 +338,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_worker.add_argument("--max-runs", type=int, default=None)
     _add_runtime_args(p_worker)
     p_worker.set_defaults(func=_cmd_worker)
+
+    p_serve = sub.add_parser("serve", help="Start the AgentRun FastAPI control plane.")
+    p_serve.add_argument("--data-dir", required=True)
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8000)
+    p_serve.set_defaults(func=_cmd_serve)
 
     return parser
 

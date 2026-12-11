@@ -1,0 +1,90 @@
+{
+  "timestamp_utc": "2026-12-11T11:38:39.644905+00:00",
+  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "fault_recovery_matrix": [
+    {
+      "scenario": "tool_call_before_result",
+      "fault_point": "after_tool_call_before_tool_result",
+      "target_step": "step_2_analyze",
+      "crash_exit_code": 137,
+      "recovery_exit_code": 0,
+      "recovered_succeeded": true,
+      "byte_exact_match": true,
+      "dangling_calls_after_recovery": 0,
+      "healed_tool_calls": 1,
+      "checkpoint_skips": 1,
+      "step_attempts": {
+        "step_1_inspect": 1,
+        "step_2_analyze": 2,
+        "step_3_summarize": 1
+      },
+      "elapsed_ms": 1924,
+      "leaked_containers": 0
+    },
+    {
+      "scenario": "staged_before_step_commit",
+      "fault_point": "after_step_artifact_staged_before_commit",
+      "target_step": "step_2_analyze",
+      "crash_exit_code": 137,
+      "recovery_exit_code": 0,
+      "recovered_succeeded": true,
+      "byte_exact_match": true,
+      "dangling_calls_after_recovery": 0,
+      "healed_tool_calls": 0,
+      "checkpoint_skips": 1,
+      "step_attempts": {
+        "step_1_inspect": 1,
+        "step_2_analyze": 2,
+        "step_3_summarize": 1
+      },
+      "elapsed_ms": 2799,
+      "leaked_containers": 0
+    },
+    {
+      "scenario": "after_step_commit",
+      "fault_point": "after_step_commit_before_next_step",
+      "target_step": "step_1_inspect",
+      "crash_exit_code": 137,
+      "recovery_exit_code": 0,
+      "recovered_succeeded": true,
+      "byte_exact_match": true,
+      "dangling_calls_after_recovery": 0,
+      "healed_tool_calls": 0,
+      "checkpoint_skips": 1,
+      "step_attempts": {
+        "step_1_inspect": 1,
+        "step_2_analyze": 1,
+        "step_3_summarize": 1
+      },
+      "elapsed_ms": 2459,
+      "leaked_containers": 0
+    },
+    {
+      "scenario": "after_publish_before_run_commit",
+      "fault_point": "after_final_publish_before_run_commit",
+      "target_step": null,
+      "crash_exit_code": 137,
+      "recovery_exit_code": 0,
+      "recovered_succeeded": true,
+      "byte_exact_match": true,
+      "dangling_calls_after_recovery": 0,
+      "healed_tool_calls": 0,
+      "checkpoint_skips": 3,
+      "step_attempts": {
+        "step_1_inspect": 1,
+        "step_2_analyze": 1,
+        "step_3_summarize": 1
+      },
+      "elapsed_ms": 1967,
+      "leaked_containers": 0
+    }
+  ],
+  "idempotency_concurrency": {
+    "concurrent_callers": 16,
+    "distinct_run_ids": 1,
+    "created_true_count": 1,
+    "deduplicated_count": 15
+  },
+  "total_leaked_containers": 0
+}
