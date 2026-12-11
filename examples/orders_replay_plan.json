@@ -1,0 +1,54 @@
+{
+  "planner_name": "replay",
+  "model_name": "deterministic-replay-v1",
+  "goal": "Validate orders CSV schema, clean duplicates/missing/anomalous rows, compute regional revenue metrics, and generate an executive summary.",
+  "steps": [
+    {
+      "step_id": "step_1_inspect",
+      "description": "Inspect input CSV schema, row counts, duplicate IDs, and missing fields.",
+      "tool_call": {
+        "call_id": "call_step_1",
+        "tool_name": "inspect_csv",
+        "arguments": {
+          "input_file": "orders_sample.csv",
+          "id_column": "order_id",
+          "required_columns": ["order_id", "order_date", "region", "category", "amount", "status"],
+          "output_file": "checks.json"
+        }
+      },
+      "expected_artifacts": ["checks.json"]
+    },
+    {
+      "step_id": "step_2_analyze",
+      "description": "Clean duplicates and invalid amounts, detect anomalies, and compute regional aggregations.",
+      "tool_call": {
+        "call_id": "call_step_2",
+        "tool_name": "analyze_csv",
+        "arguments": {
+          "input_file": "orders_sample.csv",
+          "id_column": "order_id",
+          "group_by": "region",
+          "amount_column": "amount",
+          "anomaly_threshold": 5000.0,
+          "output_file": "report.json"
+        }
+      },
+      "expected_artifacts": ["report.json"]
+    },
+    {
+      "step_id": "step_3_summarize",
+      "description": "Generate human-readable Markdown report summarizing data quality, regional totals, and anomalies.",
+      "tool_call": {
+        "call_id": "call_step_3",
+        "tool_name": "generate_summary",
+        "arguments": {
+          "checks_file": "checks.json",
+          "report_file": "report.json",
+          "title": "Orders Analysis Report",
+          "output_file": "summary.md"
+        }
+      },
+      "expected_artifacts": ["summary.md"]
+    }
+  ]
+}

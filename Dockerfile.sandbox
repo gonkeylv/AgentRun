@@ -1,0 +1,16 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Create unprivileged runtime user and standard workspace mount points
+RUN groupadd --gid 1000 agent && \
+    useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh agent && \
+    mkdir -p /workspace/input /workspace/work && \
+    chown -R agent:agent /workspace
+
+WORKDIR /workspace/work
+USER agent
+
+CMD ["python", "--version"]
