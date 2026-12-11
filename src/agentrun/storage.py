@@ -1,0 +1,816 @@
+"""SQLite WAL persistence layer for runs, step checkpoints, events, artifacts, and budgets."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+import uuid
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from agentrun.models import (
+    ArtifactRecord,
+    ExecutionPlan,
+    RunStatus,
+    StepStatus,
+    ToolCall,
+    ToolResult,
+    VerificationResult,
+)
+from agentrun.transcript import Transcript
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def compute_step_input_hash(
+    *,
+    step_id: str,
+    tool_call: ToolCall,
+    input_sha256: str,
+) -> str:
+    """Deterministic content hash identifying a step's exact inputs."""
+    canonical = json.dumps(
+        {
+            "step_id": step_id,
+            "tool_name": tool_call.tool_name,
+            "arguments": tool_call.arguments,
+            "input_sha256": input_sha256,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class RunRecord(BaseModel):
+    """Persisted run state in SQLite."""
+
+    run_id: str
+    request_key: str | None = None
+    goal: str
+    input_file: str
+    input_sha256: str
+    output_dir: str
+    work_dir: str
+    status: RunStatus
+    plan: ExecutionPlan | None = None
+    verification: VerificationResult | None = None
+    error: str | None = None
+    lease_owner: str | None = None
+    lease_expires_at: float | None = None
+    created_at: str
+    updated_at: str
+
+
+class StepCheckpointRecord(BaseModel):
+    """Persisted step checkpoint keyed by (run_id, step_id, input_hash)."""
+
+    run_id: str
+    step_id: str
+    input_hash: str
+    seq: int
+    description: str
+    tool_call: ToolCall
+    tool_result: ToolResult | None = None
+    status: StepStatus
+    attempt_count: int = 0
+    produced_artifacts: list[str] = Field(default_factory=list)
+    updated_at: str
+
+
+class EventRecord(BaseModel):
+    """Append-only event ledger entry."""
+
+    event_id: int
+    run_id: str
+    step_id: str | None = None
+    event_type: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class BudgetRecord(BaseModel):
+    """Persisted execution budget for a run."""
+
+    run_id: str
+    max_calls: int = 20
+    used_calls: int = 0
+    max_tokens: int | None = None
+    used_tokens: int = 0
+    deadline_epoch: float | None = None
+    updated_at: str
+
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    request_key TEXT UNIQUE,
+    goal TEXT NOT NULL,
+    input_file TEXT NOT NULL,
+    input_sha256 TEXT NOT NULL,
+    output_dir TEXT NOT NULL,
+    work_dir TEXT NOT NULL,
+    status TEXT NOT NULL,
+    plan_json TEXT,
+    verification_json TEXT,
+    error TEXT,
+    lease_owner TEXT,
+    lease_expires_at REAL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_runs_status_lease
+    ON runs (status, lease_expires_at);
+
+CREATE TABLE IF NOT EXISTS steps (
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    tool_call_json TEXT NOT NULL,
+    tool_result_json TEXT,
+    status TEXT NOT NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    produced_artifacts_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, step_id, input_hash),
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_steps_run_seq
+    ON steps (run_id, seq);
+
+CREATE TABLE IF NOT EXISTS events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    step_id TEXT,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_run_id
+    ON events (run_id, event_id);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    run_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, name, stage),
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS budgets (
+    run_id TEXT PRIMARY KEY,
+    max_calls INTEGER NOT NULL DEFAULT 20,
+    used_calls INTEGER NOT NULL DEFAULT 0,
+    max_tokens INTEGER,
+    used_tokens INTEGER NOT NULL DEFAULT 0,
+    deadline_epoch REAL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE
+);
+"""
+
+
+class RunStore(ABC):
+    """Abstract persistence backend (swappable with Postgres in production)."""
+
+    @abstractmethod
+    def submit_run(
+        self,
+        *,
+        goal: str,
+        input_file: Path,
+        output_dir: Path,
+        work_root: Path,
+        request_key: str | None = None,
+        run_id: str | None = None,
+        max_calls: int = 20,
+        max_tokens: int | None = None,
+        deadline_seconds: float | None = None,
+    ) -> tuple[RunRecord, bool]:
+        """Idempotently create or return an existing run for request_key."""
+
+    @abstractmethod
+    def get_run(self, run_id: str) -> RunRecord | None:
+        """Fetch a run by ID."""
+
+    @abstractmethod
+    def get_run_by_request_key(self, request_key: str) -> RunRecord | None:
+        """Fetch a run by its idempotency request_key."""
+
+
+class SQLiteStore(RunStore):
+    """Crash-safe SQLite WAL storage engine."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=15.0,
+            isolation_level=None,  # Explicit transaction management
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=FULL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        return conn
+
+    @contextmanager
+    def _transaction(self, immediate: bool = True) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;" if immediate else "BEGIN;")
+            yield conn
+            conn.execute("COMMIT;")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        conn = self._connect()
+        try:
+            conn.executescript(_SCHEMA_SQL)
+        finally:
+            conn.close()
+
+    def journal_mode(self) -> str:
+        conn = self._connect()
+        try:
+            row = conn.execute("PRAGMA journal_mode;").fetchone()
+            return str(row[0]).lower() if row else ""
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _row_to_run(row: sqlite3.Row) -> RunRecord:
+        return RunRecord(
+            run_id=row["run_id"],
+            request_key=row["request_key"],
+            goal=row["goal"],
+            input_file=row["input_file"],
+            input_sha256=row["input_sha256"],
+            output_dir=row["output_dir"],
+            work_dir=row["work_dir"],
+            status=RunStatus(row["status"]),
+            plan=ExecutionPlan.model_validate_json(row["plan_json"])
+            if row["plan_json"]
+            else None,
+            verification=VerificationResult.model_validate_json(row["verification_json"])
+            if row["verification_json"]
+            else None,
+            error=row["error"],
+            lease_owner=row["lease_owner"],
+            lease_expires_at=row["lease_expires_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _row_to_step(row: sqlite3.Row) -> StepCheckpointRecord:
+        return StepCheckpointRecord(
+            run_id=row["run_id"],
+            step_id=row["step_id"],
+            input_hash=row["input_hash"],
+            seq=row["seq"],
+            description=row["description"],
+            tool_call=ToolCall.model_validate_json(row["tool_call_json"]),
+            tool_result=ToolResult.model_validate_json(row["tool_result_json"])
+            if row["tool_result_json"]
+            else None,
+            status=StepStatus(row["status"]),
+            attempt_count=row["attempt_count"],
+            produced_artifacts=json.loads(row["produced_artifacts_json"]),
+            updated_at=row["updated_at"],
+        )
+
+    def submit_run(
+        self,
+        *,
+        goal: str,
+        input_file: Path,
+        output_dir: Path,
+        work_root: Path,
+        request_key: str | None = None,
+        run_id: str | None = None,
+        max_calls: int = 20,
+        max_tokens: int | None = None,
+        deadline_seconds: float | None = None,
+    ) -> tuple[RunRecord, bool]:
+        input_path = Path(input_file).resolve()
+        if not input_path.is_file():
+            raise FileNotFoundError(f"Input file does not exist: {input_path}")
+
+        input_sha = compute_file_sha256(input_path)
+        new_run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
+        out_path = Path(output_dir).resolve()
+        work_dir = (Path(work_root).resolve() / new_run_id).resolve()
+        now = _utc_now_iso()
+        deadline_epoch = (time.time() + deadline_seconds) if deadline_seconds is not None else None
+
+        with self._transaction(immediate=True) as conn:
+            if request_key is not None:
+                existing = conn.execute(
+                    "SELECT * FROM runs WHERE request_key = ?", (request_key,)
+                ).fetchone()
+                if existing is not None:
+                    return self._row_to_run(existing), False
+
+            conn.execute(
+                """
+                INSERT INTO runs (
+                    run_id, request_key, goal, input_file, input_sha256,
+                    output_dir, work_dir, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_run_id,
+                    request_key,
+                    goal,
+                    str(input_path),
+                    input_sha,
+                    str(out_path),
+                    str(work_dir),
+                    RunStatus.PENDING.value,
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO budgets (
+                    run_id, max_calls, used_calls, max_tokens, used_tokens,
+                    deadline_epoch, updated_at
+                ) VALUES (?, ?, 0, ?, 0, ?, ?)
+                """,
+                (new_run_id, max_calls, max_tokens, deadline_epoch, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                (
+                    new_run_id,
+                    "run_created",
+                    json.dumps(
+                        {
+                            "request_key": request_key,
+                            "input_file": str(input_path),
+                            "input_sha256": input_sha,
+                        }
+                    ),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (new_run_id,)).fetchone()
+            assert row is not None
+            return self._row_to_run(row), True
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            return self._row_to_run(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def get_run_by_request_key(self, request_key: str) -> RunRecord | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM runs WHERE request_key = ?", (request_key,)
+            ).fetchone()
+            return self._row_to_run(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def list_runs(self) -> list[RunRecord]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM runs ORDER BY created_at ASC").fetchall()
+            return [self._row_to_run(r) for r in rows]
+        finally:
+            conn.close()
+
+    def save_plan(self, run_id: str, plan: ExecutionPlan) -> None:
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                "UPDATE runs SET plan_json = ?, status = ?, updated_at = ? WHERE run_id = ?",
+                (plan.model_dump_json(), RunStatus.RUNNING.value, now, run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    "plan_recorded",
+                    json.dumps(
+                        {
+                            "planner_name": plan.planner_name,
+                            "model_name": plan.model_name,
+                            "step_ids": [s.step_id for s in plan.steps],
+                        }
+                    ),
+                    now,
+                ),
+            )
+
+    def update_run_status(
+        self,
+        run_id: str,
+        status: RunStatus,
+        *,
+        verification: VerificationResult | None = None,
+        error: str | None = None,
+        event_type: str | None = None,
+        event_payload: dict[str, Any] | None = None,
+    ) -> None:
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE runs
+                SET status = ?,
+                    verification_json = COALESCE(?, verification_json),
+                    error = ?,
+                    updated_at = ?
+                WHERE run_id = ?
+                """,
+                (
+                    status.value,
+                    verification.model_dump_json() if verification is not None else None,
+                    error,
+                    now,
+                    run_id,
+                ),
+            )
+            if event_type:
+                conn.execute(
+                    """
+                    INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                    VALUES (?, NULL, ?, ?, ?)
+                    """,
+                    (run_id, event_type, json.dumps(event_payload or {}), now),
+                )
+
+    def get_step(
+        self, run_id: str, step_id: str, input_hash: str
+    ) -> StepCheckpointRecord | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT * FROM steps
+                WHERE run_id = ? AND step_id = ? AND input_hash = ?
+                """,
+                (run_id, step_id, input_hash),
+            ).fetchone()
+            return self._row_to_step(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def list_steps(self, run_id: str) -> list[StepCheckpointRecord]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM steps WHERE run_id = ? ORDER BY seq ASC",
+                (run_id,),
+            ).fetchall()
+            return [self._row_to_step(r) for r in rows]
+        finally:
+            conn.close()
+
+    def begin_step_attempt(
+        self,
+        *,
+        run_id: str,
+        step_id: str,
+        input_hash: str,
+        seq: int,
+        description: str,
+        tool_call: ToolCall,
+    ) -> int:
+        """Mark step running, increment attempt_count, and persist tool_call event atomically."""
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            existing = conn.execute(
+                """
+                SELECT attempt_count FROM steps
+                WHERE run_id = ? AND step_id = ? AND input_hash = ?
+                """,
+                (run_id, step_id, input_hash),
+            ).fetchone()
+            if existing is None:
+                attempt = 1
+                conn.execute(
+                    """
+                    INSERT INTO steps (
+                        run_id, step_id, input_hash, seq, description,
+                        tool_call_json, status, attempt_count, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        run_id,
+                        step_id,
+                        input_hash,
+                        seq,
+                        description,
+                        tool_call.model_dump_json(),
+                        StepStatus.RUNNING.value,
+                        attempt,
+                        now,
+                    ),
+                )
+            else:
+                attempt = int(existing["attempt_count"]) + 1
+                conn.execute(
+                    """
+                    UPDATE steps
+                    SET tool_call_json = ?, status = ?, attempt_count = ?, updated_at = ?
+                    WHERE run_id = ? AND step_id = ? AND input_hash = ?
+                    """,
+                    (
+                        tool_call.model_dump_json(),
+                        StepStatus.RUNNING.value,
+                        attempt,
+                        now,
+                        run_id,
+                        step_id,
+                        input_hash,
+                    ),
+                )
+
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    step_id,
+                    "tool_call_recorded",
+                    json.dumps(
+                        {
+                            "attempt": attempt,
+                            "input_hash": input_hash,
+                            "description": description,
+                            "tool_call": tool_call.model_dump(),
+                        }
+                    ),
+                    now,
+                ),
+            )
+            return attempt
+
+    def record_tool_result_event(
+        self,
+        *,
+        run_id: str,
+        step_id: str,
+        tool_result: ToolResult,
+        healed: bool = False,
+    ) -> None:
+        now = _utc_now_iso()
+        event_type = "tool_call_healed" if healed else "tool_result_recorded"
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    step_id,
+                    event_type,
+                    json.dumps({"tool_result": tool_result.model_dump()}),
+                    now,
+                ),
+            )
+
+    def commit_step(
+        self,
+        *,
+        run_id: str,
+        step_id: str,
+        input_hash: str,
+        status: StepStatus,
+        tool_result: ToolResult,
+        produced_artifacts: list[ArtifactRecord],
+    ) -> None:
+        """Atomically commit step completion state and staged artifact records."""
+        now = _utc_now_iso()
+        artifact_names = [a.name for a in produced_artifacts]
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                UPDATE steps
+                SET tool_result_json = ?,
+                    status = ?,
+                    produced_artifacts_json = ?,
+                    updated_at = ?
+                WHERE run_id = ? AND step_id = ? AND input_hash = ?
+                """,
+                (
+                    tool_result.model_dump_json(),
+                    status.value,
+                    json.dumps(artifact_names),
+                    now,
+                    run_id,
+                    step_id,
+                    input_hash,
+                ),
+            )
+            for art in produced_artifacts:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO artifacts (
+                        run_id, name, stage, path, sha256, size_bytes, created_at
+                    ) VALUES (?, ?, 'staged', ?, ?, ?, ?)
+                    """,
+                    (run_id, art.name, art.path, art.sha256, art.size_bytes, now),
+                )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    step_id,
+                    "step_committed",
+                    json.dumps(
+                        {
+                            "input_hash": input_hash,
+                            "status": status.value,
+                            "produced_artifacts": artifact_names,
+                        }
+                    ),
+                    now,
+                ),
+            )
+
+    def record_published_artifacts(
+        self, run_id: str, artifacts: list[ArtifactRecord]
+    ) -> None:
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            for art in artifacts:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO artifacts (
+                        run_id, name, stage, path, sha256, size_bytes, created_at
+                    ) VALUES (?, ?, 'published', ?, ?, ?, ?)
+                    """,
+                    (run_id, art.name, art.path, art.sha256, art.size_bytes, now),
+                )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    "artifacts_published",
+                    json.dumps({"artifacts": [a.name for a in artifacts]}),
+                    now,
+                ),
+            )
+
+    def get_artifacts(self, run_id: str, stage: str = "published") -> list[ArtifactRecord]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT name, path, sha256, size_bytes
+                FROM artifacts
+                WHERE run_id = ? AND stage = ?
+                ORDER BY name ASC
+                """,
+                (run_id, stage),
+            ).fetchall()
+            return [
+                ArtifactRecord(
+                    name=r["name"],
+                    path=r["path"],
+                    sha256=r["sha256"],
+                    size_bytes=r["size_bytes"],
+                )
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def append_event(
+        self,
+        run_id: str,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        step_id: str | None = None,
+    ) -> None:
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (run_id, step_id, event_type, json.dumps(payload or {}), now),
+            )
+
+    def list_events(self, run_id: str) -> list[EventRecord]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM events WHERE run_id = ? ORDER BY event_id ASC",
+                (run_id,),
+            ).fetchall()
+            return [
+                EventRecord(
+                    event_id=r["event_id"],
+                    run_id=r["run_id"],
+                    step_id=r["step_id"],
+                    event_type=r["event_type"],
+                    payload=json.loads(r["payload_json"]),
+                    created_at=r["created_at"],
+                )
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def load_transcript(self, run_id: str) -> Transcript:
+        """Reconstruct append-only Transcript from persisted SQLite events."""
+        run = self.get_run(run_id)
+        tx = Transcript()
+        if run is not None:
+            tx.append_message(
+                "user", f"Goal: {run.goal}\nInput: {Path(run.input_file).name}"
+            )
+        for ev in self.list_events(run_id):
+            if ev.event_type == "tool_call_recorded":
+                tc = ToolCall.model_validate(ev.payload["tool_call"])
+                tx.append_tool_call(tc, content=str(ev.payload.get("description", "")))
+            elif ev.event_type in ("tool_result_recorded", "tool_call_healed"):
+                tr = ToolResult.model_validate(ev.payload["tool_result"])
+                tx.append_tool_result(tr)
+        return tx
+
+    def get_budget(self, run_id: str) -> BudgetRecord | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM budgets WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            return BudgetRecord(
+                run_id=row["run_id"],
+                max_calls=row["max_calls"],
+                used_calls=row["used_calls"],
+                max_tokens=row["max_tokens"],
+                used_tokens=row["used_tokens"],
+                deadline_epoch=row["deadline_epoch"],
+                updated_at=row["updated_at"],
+            )
+        finally:
+            conn.close()
