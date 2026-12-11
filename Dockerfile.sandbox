@@ -4,6 +4,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# Install lightweight pytest inside the sandbox for offline coding test runs
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple "pytest>=8.0,<10.0"
+
 # Create unprivileged runtime user and standard workspace mount points
 RUN groupadd --gid 1000 agent && \
     useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh agent && \
