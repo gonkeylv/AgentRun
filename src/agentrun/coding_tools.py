@@ -71,42 +71,58 @@ def _atomic_write_text(target: Path, content: str) -> None:
 
 
 class ListFilesArgs(BaseModel):
-    subdir: str = "."
-    max_entries: int = Field(default=200, ge=1, le=1000)
+    subdir: str = Field(
+        default=".", description="Relative subdirectory to list, e.g. '.' or 'src'."
+    )
+    max_entries: int = Field(
+        default=200, ge=1, le=1000, description="Maximum file paths to return."
+    )
 
 
 class ReadFileArgs(BaseModel):
-    path: str = Field(min_length=1, max_length=256)
-    start_line: int = Field(default=1, ge=1)
-    end_line: int = Field(default=200, ge=1)
+    path: str = Field(
+        min_length=1, max_length=256, description="Relative file path, e.g. 'src/paginator.py'."
+    )
+    start_line: int = Field(default=1, ge=1, description="1-indexed start line.")
+    end_line: int = Field(default=200, ge=1, description="1-indexed inclusive end line.")
 
 
 class GrepCodeArgs(BaseModel):
-    pattern: str = Field(min_length=1, max_length=200)
-    glob: str = Field(default="*.py", max_length=64)
+    pattern: str = Field(min_length=1, max_length=200, description="Python regex pattern to match.")
+    glob: str = Field(default="*.py", max_length=64, description="Filename glob filter.")
     max_matches: int = Field(default=50, ge=1, le=200)
 
 
 class EditFileArgs(BaseModel):
-    path: str = Field(min_length=1, max_length=256)
-    old_text: str = Field(min_length=1)
-    new_text: str
-    replace_all: bool = False
+    path: str = Field(
+        min_length=1, max_length=256, description="Relative source file path to edit."
+    )
+    old_text: str = Field(
+        min_length=1, description="Exact existing substring to replace (must match file)."
+    )
+    new_text: str = Field(description="Replacement text.")
+    replace_all: bool = Field(default=False, description="Replace all occurrences if true.")
 
 
 class WriteFileArgs(BaseModel):
-    path: str = Field(min_length=1, max_length=256)
-    content: str = Field(max_length=200_000)
+    path: str = Field(min_length=1, max_length=256, description="Relative source file path.")
+    content: str = Field(max_length=200_000, description="Full UTF-8 file content.")
 
 
 class RunPytestArgs(BaseModel):
-    target: str = Field(default="", max_length=200)
-    keyword: str = Field(default="", max_length=120)
+    target: str = Field(
+        default="",
+        max_length=200,
+        description="Optional test path (e.g. 'tests/test_public.py'); empty runs all tests.",
+    )
+    keyword: str = Field(default="", max_length=120, description="Optional pytest -k filter.")
     maxfail: int = Field(default=5, ge=1, le=50)
 
 
 class FinishTaskArgs(BaseModel):
-    summary: str = Field(min_length=1, max_length=4000)
+    summary: str = Field(
+        min_length=1, max_length=4000, description="Concise summary of the verified fix."
+    )
 
 
 class PatchSummary(BaseModel):
@@ -321,8 +337,10 @@ class CodingToolRegistry:
             )
 
         schema_cls, _ = self._SCHEMAS[name]
+        # Many OpenAI-compatible LLMs emit explicit `null` for optional parameters
+        cleaned_args = {k: v for k, v in tool_call.arguments.items() if v is not None}
         try:
-            args = schema_cls.model_validate(tool_call.arguments)
+            args = schema_cls.model_validate(cleaned_args)
         except ValidationError as exc:
             msg, trunc = truncate_utf8(str(exc), 2048)
             return ToolResult(

@@ -1034,7 +1034,10 @@ class SQLiteStore(RunStore):
                 return False, "MAX_CALLS_EXCEEDED", budget
             if (
                 budget.max_tokens is not None
-                and budget.used_tokens + token_delta > budget.max_tokens
+                and (
+                    budget.used_tokens >= budget.max_tokens
+                    or budget.used_tokens + token_delta > budget.max_tokens
+                )
             ):
                 return False, "MAX_TOKENS_EXCEEDED", budget
 

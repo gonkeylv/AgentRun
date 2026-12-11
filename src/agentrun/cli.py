@@ -9,12 +9,20 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+from agentrun.llm_client import OpenAICompatToolClient
 from agentrun.models import RunResult, RunStatus, SandboxLimits
 from agentrun.planner import OpenAICompatPlanner, Planner, ReplayPlanner
+from agentrun.react_runner import CodingReActRunner, ReActFaultInjector, ReActFaultPoint
 from agentrun.runner import AgentRunner, DurableRunner, FaultInjector, FaultPoint
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
 from agentrun.worker import Worker
+
+_REACT_FAULT_POINTS = (
+    "after_llm_turn_before_tool_exec",
+    "after_tool_exec_before_next_turn",
+    "after_publish_before_run_commit",
+)
 
 _FAULT_POINTS = (
     "after_tool_call_before_tool_result",
@@ -252,6 +260,72 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_solve(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir).resolve()
+    store = SQLiteStore(data_dir / "agentrun.db")
+    limits = _make_limits(args)
+    sandbox = DockerSandbox(default_limits=limits)
+    client = OpenAICompatToolClient(base_url=args.llm_base_url, model=args.llm_model)
+    fault = (
+        ReActFaultInjector(
+            point=cast(ReActFaultPoint, args.react_fault_point),
+            target_turn=args.react_fault_turn,
+            mode="exit",
+        )
+        if args.react_fault_point
+        else None
+    )
+    runner = CodingReActRunner(
+        store=store,
+        sandbox=sandbox,
+        llm_client=client,
+        work_root=data_dir / "workspaces",
+        limits=limits,
+        max_turns=args.max_turns,
+        compact_threshold_tokens=args.compact_threshold,
+        fault_injector=fault,
+    )
+    if args.run_id:
+        run_id = args.run_id
+    else:
+        if not args.repo or not args.output:
+            print(
+                "Error: --repo and --output are required unless --run-id is set.",
+                file=sys.stderr,
+            )
+            return 2
+        run_id, _ = runner.submit(
+            repo_dir=Path(args.repo),
+            goal=args.goal,
+            output_dir=Path(args.output),
+            hidden_tests_dir=Path(args.hidden_tests) if args.hidden_tests else None,
+            request_key=args.request_key,
+            max_calls=args.max_calls,
+            max_tokens=args.max_tokens,
+            deadline_seconds=args.deadline,
+        )
+    res = runner.execute_run(run_id)
+    print(
+        json.dumps(
+            {
+                "run_id": res.run_id,
+                "status": res.status.value,
+                "turns": res.turns,
+                "total_tokens": res.total_tokens,
+                "compaction_count": res.compaction_count,
+                "healed_tool_calls": res.healed_tool_calls,
+                "verified": res.verification.passed if res.verification else False,
+                "output_dir": res.output_dir,
+                "duration_ms": res.duration_ms,
+                "error": res.error,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0 if res.status == RunStatus.SUCCEEDED else 1
+
+
 def _add_runtime_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mode", choices=["replay", "llm"], default="replay")
     parser.add_argument("--plan", default=None, help="Optional ReplayPlanner JSON plan path.")
@@ -344,6 +418,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.set_defaults(func=_cmd_serve)
+
+    p_solve = sub.add_parser(
+        "solve", help="Run or resume a durable multi-turn Coding Agent ReAct task."
+    )
+    p_solve.add_argument("--data-dir", required=True)
+    p_solve.add_argument("--repo", default=None, help="Source repository directory.")
+    p_solve.add_argument("--hidden-tests", default=None, help="Host-only hidden tests directory.")
+    p_solve.add_argument("--output", default=None, help="Published artifacts directory.")
+    p_solve.add_argument("--run-id", default=None, help="Existing run_id to resume.")
+    p_solve.add_argument("--request-key", default=None)
+    p_solve.add_argument(
+        "--goal", default="Fix the failing tests and edge cases in the repository."
+    )
+    p_solve.add_argument("--max-turns", type=int, default=12)
+    p_solve.add_argument("--compact-threshold", type=int, default=6000)
+    p_solve.add_argument("--react-fault-point", choices=_REACT_FAULT_POINTS, default=None)
+    p_solve.add_argument("--react-fault-turn", type=int, default=None)
+    _add_budget_args(p_solve)
+    _add_runtime_args(p_solve)
+    p_solve.set_defaults(func=_cmd_solve)
 
     return parser
 
