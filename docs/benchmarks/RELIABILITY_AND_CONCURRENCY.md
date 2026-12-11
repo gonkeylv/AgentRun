@@ -53,13 +53,33 @@ Additional automated reliability & safety verifications (`pytest -v`: **24 / 24 
 
 ---
 
-## 4. Exact Reproduction Commands (WSL2 Ubuntu)
+## 4. Large-Scale Stress & `SIGKILL` Chaos Testing (`bench/stress_chaos.py`)
+
+To validate production-grade reliability beyond small functional tests, we ran a 4-part heavy stress and chaos suite (`docs/benchmarks/m4_stress_chaos_results.json`):
+
+| Stress / Chaos Scenario | Scale & Workload | Measured Result | Verification & Leaks |
+| --- | --- | --- | --- |
+| **1. Large Dataset (100k-row CSV)** | `100,000` rows (`5.22 MB`, duplicates/missing/outliers) under `512m` and tight `128m` container caps | `512m`: **2.57 s** (`730/677/523 ms` per step)<br>`128m`: **2.63 s** (`765/733/507 ms` per step) | `verified: true` on both; `0` leaked containers |
+| **2. Live FastAPI + 8-Worker Storm** | Real `uvicorn` server, `120` concurrent HTTP POSTs (`60` unique + `60` duplicate `Idempotency-Key`s) racing with `8` OS Worker processes (`180` Docker containers) | `120` POSTs in `1.60 s` (`60×201`, `60×200`, `0` HTTP errors); `60/60` succeeded in `22.87 s` (**157.41 runs/min**, ~`472` steps/min), balanced `8/8/8/8/7/7/7/7` | `0` SQLite lock failures, `0` duplicate pubs, `0` leaked containers |
+| **3. Triple-Crash Same-Run Gauntlet** | Same `run_id` killed `3` consecutive times (`os._exit(137)`) at `tool_call`, `staged`, and `post-publish` | Recovered to `SUCCEEDED` on 4th process (`step_attempts: 2/2/1`) | `100%` byte-exact match, `0` dangling calls, `0` leaks |
+| **4. External `SIGKILL` Chaos Storm** | `20` tasks (`5,000` rows each), `4` workers, `6` random external `kill -9` strikes mid-execution + replacement workers | `20/20` succeeded in `15.72 s` (`4` leases reclaimed, `3` dangling calls healed, `2` orphan containers actively reaped) | `20/20` byte-exact match, `0` duplicate pubs, **`0` leaked containers** |
+
+### Real Bug Exposed & Fixed During Chaos Testing
+- **Initial Chaos Run (Before Fix)**: External `SIGKILL` (`kill -9`) terminated Worker processes while `docker run` was active, bypassing Python `finally:` cleanup and leaving **5 orphan containers** behind across 6 strikes.
+- **Hardening Fix**:
+  1. Implemented label-scoped orphan reaping (`DockerSandbox.cleanup_run_containers(run_id)`) invoked automatically when a rescuing worker reclaims/starts a run (`orphan_containers_reaped` event) and on clean exit.
+  2. Added a monotonic `lease_epoch` **Fencing Token** (`SQLiteStore.verify_lease`) checked immediately before step commit and before atomic final publication (plus transient `database is locked` backoff retries), preventing split-brain stale workers from double-publishing.
+- **Re-Run Result (After Fix)**: `26 / 26` automated tests passing (including dedicated `SIGKILL` mid-container orphan-reap and stale-worker fencing regression tests), and **`4 / 4` stress & chaos suites passed with `0` leaked containers**.
+
+---
+
+## 5. Exact Reproduction Commands (WSL2 Ubuntu)
 
 ```bash
 cd /mnt/d/项目目录/AgentRun
 source ~/.venvs/agentrun/bin/activate
 
-# 1. Lint + full 24-test suite (unit, sandbox security, crash recovery, workers, budgets, API)
+# 1. Lint + full 26-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API)
 ruff check src tests bench
 pytest -v
 
@@ -68,4 +88,7 @@ python bench/benchmark_m3.py --tasks 12 --levels 1 2 4 --output-json docs/benchm
 
 # 3. Re-run 4-point fault recovery + 16-thread idempotency matrix
 python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliability_results.json
+
+# 4. Re-run large-scale stress (100k CSV, 8-worker API storm) & external SIGKILL chaos suite
+python bench/stress_chaos.py --output-json docs/benchmarks/m4_stress_chaos_results.json
 ```

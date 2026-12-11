@@ -48,6 +48,10 @@ class SandboxExecutor(ABC):
     ) -> SandboxExecResult:
         """Execute Python code in an isolated sandbox."""
 
+    def cleanup_run_containers(self, run_id: str) -> list[str]:
+        """Force-remove any lingering/orphan containers associated with run_id."""
+        return []
+
 
 class DockerSandbox(SandboxExecutor):
     """Docker CLI sandbox enforcing :ro inputs, no network, resource caps, and cleanup."""
@@ -103,6 +107,13 @@ class DockerSandbox(SandboxExecutor):
         if proc.returncode != 0:
             return []
         return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+    def cleanup_run_containers(self, run_id: str) -> list[str]:
+        """Reap any orphan containers left behind by a SIGKILLed prior worker for run_id."""
+        orphans = self.list_managed_containers(run_id=run_id)
+        for name in orphans:
+            self.cleanup_container(name)
+        return orphans
 
     def check_available(self, image: str | None = None) -> tuple[bool, str]:
         """Verify Docker daemon is reachable and sandbox image exists."""

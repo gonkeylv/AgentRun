@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+import pytest
 
 from agentrun.models import ExecutionPlan, RunStatus, SandboxLimits, StepSpec, ToolCall
 from agentrun.planner import ReplayPlanner
-from agentrun.runner import DurableRunner
+from agentrun.runner import DurableRunner, LeaseLostError
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
 
@@ -318,3 +323,165 @@ def test_hard_budget_deadline_kills_running_container_with_zero_leaks(tmp_path: 
     assert "DEADLINE_EXCEEDED" in (res.error or "")
     assert (out_dir / "HANDOFF.md").is_file()
     assert sandbox.list_managed_containers(run_id=run_id) == []
+
+
+def test_stale_worker_fenced_out_by_lease_epoch(tmp_path: Path) -> None:
+    data_dir = tmp_path / "fence_data"
+    out_dir = tmp_path / "fence_out"
+    store = SQLiteStore(data_dir / "agentrun.db")
+
+    rec, _ = store.submit_run(
+        goal="Fencing token test",
+        input_file=SAMPLE_CSV,
+        output_dir=out_dir,
+        work_root=data_dir / "workspaces",
+        request_key="fence-key-1",
+    )
+
+    c1 = store.claim_next_run("worker-stale", lease_seconds=0.1)
+    assert c1 is not None and c1.lease_epoch == 1
+    time.sleep(0.2)
+
+    # Worker 2 reclaims expired lease and receives strictly higher lease_epoch=2
+    c2 = store.claim_next_run("worker-fresh", lease_seconds=30.0)
+    assert c2 is not None and c2.run_id == rec.run_id and c2.lease_epoch == 2
+
+    # Stale worker attempting to execute with old lease_epoch=1 is fenced out immediately
+    runner_stale = DurableRunner(
+        store=store,
+        sandbox=DockerSandbox(),
+        planner=ReplayPlanner(plan_path=SAMPLE_PLAN),
+        work_root=data_dir / "workspaces",
+    )
+    with pytest.raises(LeaseLostError):
+        runner_stale.execute_run(
+            rec.run_id, worker_id="worker-stale", lease_seconds=10.0, lease_epoch=1
+        )
+
+    # Fresh worker completes normally with 0 duplicate publications
+    runner_fresh = DurableRunner(
+        store=store,
+        sandbox=DockerSandbox(),
+        planner=ReplayPlanner(plan_path=SAMPLE_PLAN),
+        work_root=data_dir / "workspaces",
+    )
+    res = runner_fresh.execute_run(
+        rec.run_id, worker_id="worker-fresh", lease_seconds=30.0, lease_epoch=2
+    )
+    assert res.status == RunStatus.SUCCEEDED
+    pub_events = [e for e in store.list_events(rec.run_id) if e.event_type == "artifacts_published"]
+    assert len(pub_events) == 1
+    assert DockerSandbox().list_managed_containers(run_id=rec.run_id) == []
+
+
+def test_external_sigkill_mid_container_orphan_reaped_on_takeover(tmp_path: Path) -> None:
+    data_dir = tmp_path / "orphan_data"
+    out_dir = tmp_path / "orphan_out"
+    store = SQLiteStore(data_dir / "agentrun.db")
+
+    # Plan whose step 1 sleeps 10s inside Docker so external SIGKILL hits while container is live
+    slow_plan_path = tmp_path / "slow_plan.json"
+    slow_plan = json.loads(SAMPLE_PLAN.read_text(encoding="utf-8"))
+    slow_plan["steps"].insert(
+        0,
+        {
+            "step_id": "step_0_hold",
+            "description": "Hold container open briefly",
+            "tool_call": {
+                "call_id": "call_hold",
+                "tool_name": "run_python",
+                "arguments": {
+                    "code": (
+                        "import time; from pathlib import Path; "
+                        "time.sleep(1.5); "
+                        "Path('/workspace/work/hold.ok').write_text('ok')"
+                    )
+                },
+            },
+            "expected_artifacts": ["hold.ok"],
+        },
+    )
+    slow_plan_path.write_text(json.dumps(slow_plan), encoding="utf-8")
+
+    rec, _ = store.submit_run(
+        goal="SIGKILL mid-container orphan reap test",
+        input_file=SAMPLE_CSV,
+        output_dir=out_dir,
+        work_root=data_dir / "workspaces",
+        request_key="orphan-reap-1",
+    )
+
+    sandbox = DockerSandbox()
+    w1 = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "agentrun.cli",
+            "worker",
+            "--data-dir",
+            str(data_dir),
+            "--worker-id",
+            "worker-victim",
+            "--lease-seconds",
+            "2.0",
+            "--poll-interval",
+            "0.05",
+            "--until-idle",
+            "--mode",
+            "replay",
+            "--plan",
+            str(slow_plan_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    # Wait until worker-victim actually launches a Docker container for this run, then SIGKILL it
+    container_seen = False
+    for _ in range(80):
+        if sandbox.list_managed_containers(run_id=rec.run_id):
+            container_seen = True
+            os.kill(w1.pid, signal.SIGKILL)
+            break
+        time.sleep(0.1)
+    w1.wait(timeout=10)
+    assert container_seen is True
+    assert len(sandbox.list_managed_containers(run_id=rec.run_id)) >= 1
+
+    # Rescuing worker reclaims lease, reaps orphan container, and finishes the run cleanly
+    w2 = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "agentrun.cli",
+            "worker",
+            "--data-dir",
+            str(data_dir),
+            "--worker-id",
+            "worker-reaper",
+            "--lease-seconds",
+            "20.0",
+            "--poll-interval",
+            "0.1",
+            "--until-idle",
+            "--mode",
+            "replay",
+            "--plan",
+            str(slow_plan_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    _, err2 = w2.communicate(timeout=60)
+    assert w2.returncode == 0, err2
+
+    final = store.get_run(rec.run_id)
+    assert final is not None and final.status == RunStatus.SUCCEEDED
+    reap_events = [
+        e for e in store.list_events(rec.run_id) if e.event_type == "orphan_containers_reaped"
+    ]
+    assert len(reap_events) >= 1
+    assert sandbox.list_managed_containers(run_id=rec.run_id) == []
+

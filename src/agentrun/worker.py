@@ -11,7 +11,7 @@ from pathlib import Path
 
 from agentrun.models import RunResult, SandboxLimits
 from agentrun.planner import Planner
-from agentrun.runner import DurableRunner, FaultInjector
+from agentrun.runner import DurableRunner, FaultInjector, LeaseLostError
 from agentrun.sandbox import SandboxExecutor
 from agentrun.storage import SQLiteStore
 from agentrun.verifier import ArtifactVerifier
@@ -59,11 +59,16 @@ class Worker:
         )
         if claimed is None:
             return None
-        return self.runner.execute_run(
-            claimed.run_id,
-            worker_id=self.worker_id,
-            lease_seconds=self.lease_seconds,
-        )
+        try:
+            return self.runner.execute_run(
+                claimed.run_id,
+                worker_id=self.worker_id,
+                lease_seconds=self.lease_seconds,
+                lease_epoch=claimed.lease_epoch,
+            )
+        except LeaseLostError:
+            # Another healthy worker reclaimed this run; abort cleanly without duplicate publish.
+            return None
 
     def run_until_idle(
         self,

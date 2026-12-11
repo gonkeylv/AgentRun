@@ -47,6 +47,10 @@ class InjectedCrashError(RuntimeError):
     """Raised when FaultInjector is configured with mode='raise'."""
 
 
+class LeaseLostError(RuntimeError):
+    """Raised when a worker loses its fencing lease_epoch to another worker."""
+
+
 @dataclass
 class FaultInjector:
     """Deterministic fault injection hook for crash-recovery testing."""
@@ -322,11 +326,13 @@ class _LeaseHeartbeat:
         run_id: str,
         worker_id: str,
         lease_seconds: float,
+        lease_epoch: int | None = None,
     ) -> None:
         self._store = store
         self._run_id = run_id
         self._worker_id = worker_id
         self._lease_seconds = lease_seconds
+        self._lease_epoch = lease_epoch
         self._interval = max(0.5, lease_seconds / 3.0)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -340,7 +346,10 @@ class _LeaseHeartbeat:
         while not self._stop.wait(self._interval):
             try:
                 ok = self._store.renew_lease(
-                    self._run_id, self._worker_id, lease_seconds=self._lease_seconds
+                    self._run_id,
+                    self._worker_id,
+                    lease_seconds=self._lease_seconds,
+                    lease_epoch=self._lease_epoch,
                 )
                 if not ok:
                     self.lost_lease = True
@@ -519,12 +528,32 @@ class DurableRunner:
         _atomic_write_text(handoff_path, "\n".join(lines) + "\n")
         return preserved
 
+    def _assert_lease_held(
+        self,
+        run_id: str,
+        worker_id: str | None,
+        lease_epoch: int | None,
+        heartbeat: _LeaseHeartbeat | None,
+    ) -> None:
+        if worker_id is None or lease_epoch is None:
+            return
+        if heartbeat is not None and heartbeat.lost_lease:
+            raise LeaseLostError(
+                f"Worker '{worker_id}' lost lease_epoch={lease_epoch} for run '{run_id}'."
+            )
+        if not self.store.verify_lease(run_id, worker_id, lease_epoch):
+            raise LeaseLostError(
+                f"Worker '{worker_id}' failed fencing check for run '{run_id}' "
+                f"(lease_epoch={lease_epoch})."
+            )
+
     def execute_run(
         self,
         run_id: str,
         *,
         worker_id: str | None = None,
         lease_seconds: float = 30.0,
+        lease_epoch: int | None = None,
     ) -> RunResult:
         """Execute or resume a persisted run to completion with budget & lease enforcement."""
         started = time.monotonic()
@@ -558,20 +587,50 @@ class DurableRunner:
                 error=run.error,
             )
 
+        effective_epoch = lease_epoch if lease_epoch is not None else run.lease_epoch
         heartbeat: _LeaseHeartbeat | None = None
         if worker_id is not None:
-            heartbeat = _LeaseHeartbeat(self.store, run_id, worker_id, lease_seconds)
+            heartbeat = _LeaseHeartbeat(
+                self.store,
+                run_id,
+                worker_id,
+                lease_seconds,
+                lease_epoch=effective_epoch,
+            )
             heartbeat.start()
 
+        fenced_out = False
         try:
-            return self._execute_run_inner(run=run, started=started)
+            return self._execute_run_inner(
+                run=run,
+                started=started,
+                worker_id=worker_id,
+                lease_epoch=effective_epoch if worker_id is not None else None,
+                heartbeat=heartbeat,
+            )
+        except LeaseLostError:
+            fenced_out = True
+            raise
         finally:
             if heartbeat is not None:
                 heartbeat.stop()
-            if worker_id is not None:
-                self.store.release_lease(run_id, worker_id)
+            # Only reap containers & release lease if we were NOT fenced out by a newer owner
+            if not fenced_out:
+                self.sandbox.cleanup_run_containers(run_id)
+                if worker_id is not None:
+                    self.store.release_lease(
+                        run_id, worker_id, lease_epoch=effective_epoch
+                    )
 
-    def _execute_run_inner(self, *, run: RunRecord, started: float) -> RunResult:
+    def _execute_run_inner(
+        self,
+        *,
+        run: RunRecord,
+        started: float,
+        worker_id: str | None = None,
+        lease_epoch: int | None = None,
+        heartbeat: _LeaseHeartbeat | None = None,
+    ) -> RunResult:
         run_id = run.run_id
         input_csv = Path(run.input_file)
         output_dir = Path(run.output_dir)
@@ -580,6 +639,16 @@ class DurableRunner:
         work_dir = run_workspace / "work"
         input_stage.mkdir(parents=True, exist_ok=True)
         work_dir.mkdir(parents=True, exist_ok=True)
+
+        # Reap any orphan containers left behind by a previously SIGKILLed worker for this run
+        self._assert_lease_held(run_id, worker_id, lease_epoch, heartbeat)
+        reaped = self.sandbox.cleanup_run_containers(run_id)
+        if reaped:
+            self.store.append_event(
+                run_id,
+                "orphan_containers_reaped",
+                {"containers": reaped, "worker_id": worker_id},
+            )
 
         staged_input = input_stage / input_csv.name
         if not staged_input.is_file():
@@ -943,6 +1012,7 @@ class DurableRunner:
                     "after_step_artifact_staged_before_commit", step_id=step.step_id
                 )
 
+            self._assert_lease_held(run_id, worker_id, lease_epoch, heartbeat)
             self.store.commit_step(
                 run_id=run_id,
                 step_id=step.step_id,
@@ -995,6 +1065,9 @@ class DurableRunner:
             "verification_passed",
             {"checked_artifacts": verification.checked_artifacts},
         )
+
+        # Fencing check immediately before atomic publication to guarantee 0 duplicate publishes
+        self._assert_lease_held(run_id, worker_id, lease_epoch, heartbeat)
 
         # Reload canonical persisted transcript so published transcript matches event ledger
         canonical_tx = self.store.load_transcript(run_id)

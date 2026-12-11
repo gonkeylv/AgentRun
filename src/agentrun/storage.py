@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import sqlite3
 import time
 import uuid
@@ -77,6 +78,7 @@ class RunRecord(BaseModel):
     error: str | None = None
     lease_owner: str | None = None
     lease_expires_at: float | None = None
+    lease_epoch: int = 0
     created_at: str
     updated_at: str
 
@@ -135,6 +137,7 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT,
     lease_owner TEXT,
     lease_expires_at REAL,
+    lease_epoch INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -252,7 +255,15 @@ class SQLiteStore(RunStore):
     def _transaction(self, immediate: bool = True) -> Iterator[sqlite3.Connection]:
         conn = self._connect()
         try:
-            conn.execute("BEGIN IMMEDIATE;" if immediate else "BEGIN;")
+            stmt = "BEGIN IMMEDIATE;" if immediate else "BEGIN;"
+            for attempt in range(6):
+                try:
+                    conn.execute(stmt)
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).lower() or attempt == 5:
+                        raise
+                    time.sleep(0.02 * (2**attempt) + random.uniform(0.0, 0.02))
             yield conn
             conn.execute("COMMIT;")
         except BaseException:
@@ -266,6 +277,14 @@ class SQLiteStore(RunStore):
         conn = self._connect()
         try:
             conn.executescript(_SCHEMA_SQL)
+            cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(runs);").fetchall()
+            }
+            if "lease_epoch" not in cols:
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN lease_epoch INTEGER NOT NULL DEFAULT 0;"
+                )
         finally:
             conn.close()
 
@@ -297,6 +316,7 @@ class SQLiteStore(RunStore):
             error=row["error"],
             lease_owner=row["lease_owner"],
             lease_expires_at=row["lease_expires_at"],
+            lease_epoch=int(row["lease_epoch"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -854,6 +874,7 @@ class SQLiteStore(RunStore):
             run_id = str(row["run_id"])
             prev_status = str(row["status"])
             prev_owner = row["lease_owner"]
+            new_epoch = int(row["lease_epoch"]) + 1
             reclaimed = prev_status == RunStatus.RUNNING.value and prev_owner is not None
 
             conn.execute(
@@ -862,10 +883,11 @@ class SQLiteStore(RunStore):
                 SET status = ?,
                     lease_owner = ?,
                     lease_expires_at = ?,
+                    lease_epoch = ?,
                     updated_at = ?
                 WHERE run_id = ?
                 """,
-                (RunStatus.RUNNING.value, worker_id, expires_at, now_iso, run_id),
+                (RunStatus.RUNNING.value, worker_id, expires_at, new_epoch, now_iso, run_id),
             )
             conn.execute(
                 """
@@ -879,6 +901,7 @@ class SQLiteStore(RunStore):
                         {
                             "worker_id": worker_id,
                             "previous_owner": prev_owner,
+                            "lease_epoch": new_epoch,
                             "lease_expires_at": expires_at,
                         }
                     ),
@@ -895,33 +918,87 @@ class SQLiteStore(RunStore):
         worker_id: str,
         *,
         lease_seconds: float = 30.0,
+        lease_epoch: int | None = None,
     ) -> bool:
-        """Extend an active lease only if still owned by worker_id."""
+        """Extend an active lease only if still owned by worker_id (and matching lease_epoch)."""
         expires_at = time.time() + lease_seconds
         now_iso = _utc_now_iso()
         with self._transaction(immediate=True) as conn:
-            cur = conn.execute(
-                """
-                UPDATE runs
-                SET lease_expires_at = ?, updated_at = ?
-                WHERE run_id = ? AND lease_owner = ? AND status = ?
-                """,
-                (expires_at, now_iso, run_id, worker_id, RunStatus.RUNNING.value),
-            )
+            if lease_epoch is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE runs
+                    SET lease_expires_at = ?, updated_at = ?
+                    WHERE run_id = ? AND lease_owner = ? AND lease_epoch = ? AND status = ?
+                    """,
+                    (
+                        expires_at,
+                        now_iso,
+                        run_id,
+                        worker_id,
+                        lease_epoch,
+                        RunStatus.RUNNING.value,
+                    ),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE runs
+                    SET lease_expires_at = ?, updated_at = ?
+                    WHERE run_id = ? AND lease_owner = ? AND status = ?
+                    """,
+                    (expires_at, now_iso, run_id, worker_id, RunStatus.RUNNING.value),
+                )
             return cur.rowcount == 1
 
-    def release_lease(self, run_id: str, worker_id: str) -> None:
-        """Clear lease fields if currently owned by worker_id."""
+    def verify_lease(
+        self,
+        run_id: str,
+        worker_id: str,
+        lease_epoch: int,
+    ) -> bool:
+        """Fencing check: return True iff worker_id still holds the active lease_epoch."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT 1 FROM runs
+                WHERE run_id = ? AND lease_owner = ? AND lease_epoch = ? AND status = ?
+                """,
+                (run_id, worker_id, lease_epoch, RunStatus.RUNNING.value),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def release_lease(
+        self,
+        run_id: str,
+        worker_id: str,
+        *,
+        lease_epoch: int | None = None,
+    ) -> None:
+        """Clear lease fields if currently owned by worker_id (and matching lease_epoch)."""
         now_iso = _utc_now_iso()
         with self._transaction(immediate=True) as conn:
-            conn.execute(
-                """
-                UPDATE runs
-                SET lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
-                WHERE run_id = ? AND lease_owner = ?
-                """,
-                (now_iso, run_id, worker_id),
-            )
+            if lease_epoch is not None:
+                conn.execute(
+                    """
+                    UPDATE runs
+                    SET lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+                    WHERE run_id = ? AND lease_owner = ? AND lease_epoch = ?
+                    """,
+                    (now_iso, run_id, worker_id, lease_epoch),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE runs
+                    SET lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+                    WHERE run_id = ? AND lease_owner = ?
+                    """,
+                    (now_iso, run_id, worker_id),
+                )
 
     def count_pending_or_active_runs(self) -> int:
         conn = self._connect()

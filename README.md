@@ -18,9 +18,12 @@ Unlike interactive foreground coding agents, production background agents must s
 Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM; 3-step CSV pipeline in hardened containers). Full methodology & data: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - **Concurrency Scaling (`1 -> 2 -> 4` workers, 12 tasks/level, 108 containers)**: Throughput scaled **3.23×** (`35.01 -> 63.03 -> 113.11 runs/min`), E2E P95 dropped **63.6%** (`17.35 s -> 6.31 s`), **0 duplicate publications**, **0 leaked containers**.
-- **Fault Recovery (4 real `os._exit(137)` kill points + expired-lease takeover)**: **100% recovery rate**, **100% byte-for-byte identical artifacts** vs no-fault baseline, **0 dangling tool calls** after self-healing, **0 duplicate executions** of committed steps.
-- **Idempotency & Budgets**: `16` concurrent submissions with identical `request_key` -> `1` `run_id`; persistent `max_calls` / `max_tokens` / `deadline` enforcement survives process restarts without resetting counters.
-- **Test Suite**: `24 / 24` automated tests passing (`pytest -v`), `ruff check` `0` warnings.
+- **Large-Scale Stress & `SIGKILL` Chaos ([bench/stress_chaos.py](bench/stress_chaos.py))**:
+  - **100,000-row CSV (`5.22 MB`)**: Verified end-to-end in **2.57 s** (`512m` cap) and **2.63 s** (`128m` cap), `0` leaks.
+  - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: `0` HTTP/SQLite errors, `60/60` succeeded in `22.87 s` (**157.41 runs/min**), `0` duplicate publishes, `0` leaks.
+  - **External `SIGKILL` Chaos (`20` tasks, `6` mid-flight `kill -9` strikes)**: `20/20` byte-exact recovery, orphan containers actively reaped via `agentrun.run_id` labels + monotonic `lease_epoch` fencing, **`0` leaked containers**.
+- **Fault Recovery & Idempotency**: `4/4` real `os._exit(137)` kill points + triple-crash gauntlet achieved **100% byte-for-byte identical artifacts** and **0 dangling tool calls**; `16` concurrent identical submissions created exactly `1` `run_id`.
+- **Test Suite**: `26 / 26` automated tests passing (`pytest -v`), `ruff check` `0` warnings.
 
 ## Quick Start (WSL2 / Linux + Docker)
 

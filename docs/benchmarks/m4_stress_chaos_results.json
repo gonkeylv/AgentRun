@@ -1,0 +1,100 @@
+{
+  "timestamp_utc": "2026-12-11T12:22:28.218033+00:00",
+  "suite_1_large_csv": {
+    "rows": 100000,
+    "csv_size_mb": 5.22,
+    "runs": [
+      {
+        "memory_limit": "512m",
+        "status": "succeeded",
+        "verified": true,
+        "total_ms": 2571,
+        "step_durations_ms": {
+          "step_1_inspect": 730,
+          "step_2_analyze": 677,
+          "step_3_summarize": 523
+        },
+        "error": null,
+        "leaked_containers": 0
+      },
+      {
+        "memory_limit": "128m",
+        "status": "succeeded",
+        "verified": true,
+        "total_ms": 2631,
+        "step_durations_ms": {
+          "step_1_inspect": 765,
+          "step_2_analyze": 733,
+          "step_3_summarize": 507
+        },
+        "error": null,
+        "leaked_containers": 0
+      }
+    ],
+    "passed": true
+  },
+  "suite_2_api_8_worker_storm": {
+    "num_unique_tasks": 60,
+    "total_http_requests": 120,
+    "num_workers": 8,
+    "http_elapsed_s": 1.6,
+    "http_201": 60,
+    "http_200_dedup": 60,
+    "http_errors_count": 0,
+    "http_error_samples": [],
+    "distinct_run_ids": 60,
+    "succeeded": 60,
+    "failed_samples": [],
+    "crashed_workers": [],
+    "duplicate_publications": 0,
+    "wall_seconds": 22.87,
+    "throughput_runs_per_min": 157.41,
+    "worker_distribution": {
+      "storm-w4": 8,
+      "storm-w3": 8,
+      "storm-w1": 7,
+      "storm-w7": 8,
+      "storm-w6": 7,
+      "storm-w5": 7,
+      "storm-w8": 7,
+      "storm-w2": 8
+    },
+    "leaked_containers": 0,
+    "passed": true
+  },
+  "suite_3_multi_crash_same_run": {
+    "crash_exit_codes": [
+      137,
+      137,
+      137
+    ],
+    "final_exit_code": 0,
+    "final_status": "succeeded",
+    "dangling_calls_remaining": 0,
+    "byte_exact_match": true,
+    "step_attempts": {
+      "step_1_inspect": 2,
+      "step_2_analyze": 2,
+      "step_3_summarize": 1
+    },
+    "leaked_containers": 0,
+    "passed": true
+  },
+  "suite_4_sigkill_chaos_storm": {
+    "num_tasks": 20,
+    "num_workers": 4,
+    "sigkills_executed": 6,
+    "elapsed_s": 15.72,
+    "succeeded": 20,
+    "byte_exact_matches": 20,
+    "reclaimed_leases": 4,
+    "healed_dangling_calls": 3,
+    "orphan_containers_reaped": 2,
+    "dangling_calls_remaining": 0,
+    "duplicate_publications": 0,
+    "leaked_containers_count": 0,
+    "leaked_container_samples": [],
+    "passed": true
+  },
+  "all_passed": true
+}
