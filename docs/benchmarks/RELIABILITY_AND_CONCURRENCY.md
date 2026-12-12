@@ -83,18 +83,29 @@ To evaluate `CodingReActRunner` on real multi-turn autonomous bug-fixing (with h
 - Graphs, Workflows & Dependencies (`t21..t25`)
 - Security, Routing & State Machines (`t26..t30`)
 
-All 30 tasks are verified to fail their public test suites prior to fixing (`tests/test_step3_benchmark_and_codeatlas.py`). We evaluated the exact same local **7B quantized model** (`qwen2.5:7b-instruct` on RTX 4060 8 GiB VRAM, $0 API cost) across **90 total full Coding Agent runs** (`> 1.05M` real tokens processed):
+All 30 tasks are verified to fail their public test suites prior to fixing (`tests/test_step3_benchmark_and_codeatlas.py`). We evaluated both a local **7B quantized model** (`qwen2.5:7b-instruct` on RTX 4060 8 GiB VRAM) and a cloud **GLM model** (`glm-4.5-air`, non-thinking mode, 4 concurrent workers) across **150 total full Coding Agent runs** (`> 1.80M` real tokens processed):
 
-| Configuration (Same 30 Tasks, Same `qwen2.5:7b-instruct`) | Passed (Public + Hidden) | Pass Rate | Avg Turns (Passed) | Total Real Tokens | Compactions / Tokens Saved | Wall Time (s) | Leaked Containers |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Harness v1 · Limited (`max_turns=3`)** (`coding_30tasks_qwen7b.json`) | `0 / 30` | `0.00%` | — | `95,386` | `0 / 0` | `113.27` | **0** |
-| **Harness v1 · Full ReAct (`max_turns=10`)** (`coding_30tasks_qwen7b.json`) | `1 / 30` | `3.33%` | `6.0` | `463,510` | `10 / 16,375` | `505.25` | **0** |
-| **Harness v2 · Full ReAct (`max_turns=10`, AST Syntax Guard + Indent-Normalized Edit + Post-Edit Preview + Global Loop Guard)** (`coding_30tasks_qwen7b_v2.json`) | **`3 / 30`** | **`10.00%`** (**3.0× vs v1**) | `6.0` | `500,149` | **`32 / 43,875`** | `684.99` | **0** |
+| Model & Configuration (Same 30 Tasks, Host-Only Hidden Tests) | Public Passed | Hidden Verified Passed | Pass Rate | Avg Turns (Passed) | Real Prompt Cache Hit | Total Tokens | Compactions / Tokens Saved | Wall Time (s) | Leaked Containers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `qwen2.5:7b-instruct` (Local 7B) · Harness v1 (`max_turns=3`) | — | `0 / 30` | `0.00%` | — | — | `95,386` | `0 / 0` | `113.27` | **0** |
+| `qwen2.5:7b-instruct` (Local 7B) · Harness v1 (`max_turns=10`) | — | `1 / 30` | `3.33%` | `6.00` | — | `463,510` | `10 / 16,375` | `505.25` | **0** |
+| `qwen2.5:7b-instruct` (Local 7B) · Harness v2 (`max_turns=10`) | — | `3 / 30` | `10.00%` (**3.0× vs v1**) | `6.00` | — | `500,149` | `32 / 43,875` | `684.99` | **0** |
+| `glm-4.5-air` (Cloud) · Limited (`max_turns=3`, 4 workers) | — | `2 / 30` | `6.67%` | `3.00` | **`97.30%`** | `153,153` | `0 / 0` | `44.85` | **0** |
+| **`glm-4.5-air` (Cloud) · Full ReAct (`max_turns=10`, 4 workers)** | **`29 / 30` (`96.67%`)** | **`23 / 30`** | **`76.67%`** (**+70.0 pp vs 3-turn**) | **`6.91`** | **`92.76%`** | `592,844` | `0 / 0` (`threshold=8000`) | **`203.70`** | **0** |
+
+**Domain Breakdown (`glm-4.5-air`, `max_turns=10`, `docs/benchmarks/coding_30tasks_glm45air.json`)**:
+- `caching`: **5 / 5** (`100%`)
+- `reliability`: **5 / 5** (`100%`)
+- `business`: **5 / 5** (`100%`)
+- `graphs`: **4 / 5** (`80%`)
+- `security`: **3 / 5** (`60%`)
+- `parsers`: **1 / 5** (`20%` — 3 of 4 failures passed all public tests and were caught specifically by host-only hidden boundary assertions)
 
 **Key empirical takeaways**:
-1. **Harness Engineering Impact (Controlled Same-Model Ablation)**: Without changing the 7B model or any task, inspecting real failure traces and adding `ast.parse` pre-commit syntax guarding, indent-preserving `edit_file` matching, post-edit numbered previews, and global `[Loop Guard]` steering tripled end-to-end verified pass rate (`3.33% -> 10.00%`, solving `t01_lru_cache`, `t02_ttl_cache`, and `t10_retry_backoff` cleanly against hidden tests).
-2. **Long-Horizon Runtime Stability & Compaction**: Across **90 autonomous coding runs (`1,059,045` real tokens)**, Context Compaction fired **42 times** (saving **60,250 tokens** total) with **0 HTTP 400 tool-protocol errors**, **0 worker crashes**, and **0 leaked Docker containers**.
-3. **Pluggable Frontier Model Support**: Because `OpenAICompatToolClient` reads `AGENTRUN_LLM_BASE_URL` / `AGENTRUN_LLM_MODEL` / `AGENTRUN_LLM_API_KEY` from environment variables, the exact same 30-task benchmark can be re-run against any cloud reasoning model (e.g., GLM / DeepSeek / Claude / GPT) in one command for cross-model comparison.
+1. **Multi-Turn ReAct Self-Repair Lift (`+70.0 pp`)**: On the exact same `glm-4.5-air` model and 30 tasks, expanding from `max_turns=3` (`2/30 = 6.67%`) to full multi-turn ReAct with test-error feedback (`max_turns=10`) increased verified hidden-test pass rate to **`23/30 (76.67%)`** (`29/30 = 96.67%` on public tests).
+2. **Real Cloud KV-Cache Hit Rate (`92.76%`–`97.30%`)**: Because AgentRun keeps `system` + initial `user` repository snapshot immutable and appends tool results strictly in order, cloud provider `prompt_tokens_details.cached_tokens` achieved **`92.76%`** hit rate across the full 30-task 10-turn run (`592,844` total tokens).
+3. **Anti-Cheat Hidden Test Gate Effectiveness**: Out of 29 patches that passed public tests on `glm-4.5-air`, **6 partial/edge-case misses** (`t11`, `t12`, `t13`, `t21`, `t26`, `t28`) were caught and blocked from publication by the isolated `:ro` host-only hidden test suite.
+4. **Harness Engineering Impact on Local 7B (`3.0×` lift) & Zero Leaks**: On local `qwen2.5:7b-instruct`, adding `ast.parse` pre-commit syntax guarding, indent-preserving `edit_file`, post-edit previews, and global `[Loop Guard]` tripled pass rate (`3.33% -> 10.00%`) while Context Compaction fired 42 times across 90 runs (saving `60,250` tokens). Across all **150 Coding Agent runs (`> 1.80M` tokens)**, there were **0 HTTP 400 errors** and **0 leaked Docker containers**.
 
 ---
 

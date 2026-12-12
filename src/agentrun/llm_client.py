@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import uuid
 from abc import ABC, abstractmethod
 from typing import Any
@@ -67,6 +68,7 @@ class LLMResponse(BaseModel):
     content: str = ""
     tool_calls: list[ToolCall] = Field(default_factory=list)
     prompt_tokens: int = 0
+    cached_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     model_name: str = ""
@@ -139,6 +141,7 @@ class OpenAICompatToolClient(ToolCallingClient):
         model: str | None = None,
         api_key: str | None = None,
         timeout_seconds: float = 120.0,
+        disable_thinking: bool = False,
     ) -> None:
         self.base_url = (
             base_url or os.environ.get("AGENTRUN_LLM_BASE_URL") or "http://127.0.0.1:11434/v1"
@@ -146,6 +149,7 @@ class OpenAICompatToolClient(ToolCallingClient):
         self.model = model or os.environ.get("AGENTRUN_LLM_MODEL") or "qwen2.5:7b-instruct"
         self._api_key = api_key or os.environ.get("AGENTRUN_LLM_API_KEY") or "ollama"
         self.timeout_seconds = timeout_seconds
+        self.disable_thinking = disable_thinking
 
     def chat(
         self,
@@ -161,6 +165,8 @@ class OpenAICompatToolClient(ToolCallingClient):
             "tools": tools,
             "tool_choice": "auto",
         }
+        if self.disable_thinking:
+            payload["thinking"] = {"type": "disabled"}
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -168,10 +174,20 @@ class OpenAICompatToolClient(ToolCallingClient):
         url = f"{self.base_url}/chat/completions"
 
         with httpx.Client(timeout=self.timeout_seconds) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code == 400 and "tool_choice" in resp.text:
-                payload.pop("tool_choice", None)
+            resp: httpx.Response | None = None
+            for attempt in range(5):
                 resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code == 400 and "thinking" in resp.text and "thinking" in payload:
+                    payload.pop("thinking", None)
+                    resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code == 400 and "tool_choice" in resp.text:
+                    payload.pop("tool_choice", None)
+                    resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
+                    time.sleep(1.5 * (2**attempt))
+                    continue
+                break
+            assert resp is not None
             resp.raise_for_status()
             body = resp.json()
 
@@ -195,6 +211,12 @@ class OpenAICompatToolClient(ToolCallingClient):
 
         usage = body.get("usage") or {}
         prompt_tok = int(usage.get("prompt_tokens") or 0)
+        prompt_details = usage.get("prompt_tokens_details") or {}
+        cached_tok = int(
+            prompt_details.get("cached_tokens")
+            or usage.get("prompt_cache_hit_tokens")
+            or 0
+        )
         comp_tok = int(usage.get("completion_tokens") or 0)
         total_tok = int(usage.get("total_tokens") or (prompt_tok + comp_tok))
         if total_tok == 0:
@@ -206,6 +228,7 @@ class OpenAICompatToolClient(ToolCallingClient):
             content=content,
             tool_calls=parsed_calls,
             prompt_tokens=prompt_tok,
+            cached_tokens=cached_tok,
             completion_tokens=comp_tok,
             total_tokens=total_tok,
             model_name=str(body.get("model") or self.model),

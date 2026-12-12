@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,8 @@ def run_benchmark_pass(
     timeout_seconds: float,
     work_base: Path,
     label: str,
+    disable_thinking: bool = False,
+    workers: int = 1,
 ) -> dict[str, Any]:
     pass_dir = work_base / label
     if pass_dir.exists():
@@ -52,7 +55,12 @@ def run_benchmark_pass(
     store = SQLiteStore(data_dir / "agentrun.db")
     limits = SandboxLimits(timeout_seconds=timeout_seconds)
     sandbox = DockerSandbox(default_limits=limits)
-    client = OpenAICompatToolClient(base_url=base_url, model=model, timeout_seconds=120.0)
+    client = OpenAICompatToolClient(
+        base_url=base_url,
+        model=model,
+        timeout_seconds=90.0,
+        disable_thinking=disable_thinking,
+    )
 
     runner = CodingReActRunner(
         store=store,
@@ -68,7 +76,8 @@ def run_benchmark_pass(
     by_domain: dict[str, dict[str, int]] = defaultdict(lambda: {"passed": 0, "total": 0})
     t_all = time.monotonic()
 
-    for idx, task in enumerate(tasks, start=1):
+    def _run_one(item: tuple[int, CodingTaskSpec]) -> dict[str, Any]:
+        idx, task = item
         repo_dir, hidden_dir = task.materialize(repos_dir)
         run_id, _ = runner.submit(
             repo_dir=repo_dir,
@@ -79,44 +88,89 @@ def run_benchmark_pass(
             max_calls=max_calls,
             max_tokens=max_tokens,
         )
-        res = runner.execute_run(run_id)
-        passed = res.status == RunStatus.SUCCEEDED and bool(
-            res.verification and res.verification.passed
+        try:
+            res = runner.execute_run(run_id)
+            passed = res.status == RunStatus.SUCCEEDED and bool(
+                res.verification and res.verification.passed
+            )
+            row = {
+                "task_id": task.task_id,
+                "domain": task.domain,
+                "status": res.status.value,
+                "passed": passed,
+                "public_passed": (
+                    res.verification.public_tests_passed if res.verification else False
+                ),
+                "hidden_passed": (
+                    res.verification.hidden_tests_passed if res.verification else False
+                ),
+                "tampering_detected": (
+                    res.verification.tampering_detected if res.verification else False
+                ),
+                "turns": res.turns,
+                "total_tokens": res.total_tokens,
+                "prompt_tokens": res.prompt_tokens,
+                "cached_tokens": res.cached_tokens,
+                "compaction_count": res.compaction_count,
+                "tokens_saved_by_compaction": res.tokens_saved_by_compaction,
+                "duration_ms": res.duration_ms,
+                "error": res.error,
+            }
+        except Exception as exc:
+            row = {
+                "task_id": task.task_id,
+                "domain": task.domain,
+                "status": "error",
+                "passed": False,
+                "public_passed": False,
+                "hidden_passed": False,
+                "tampering_detected": False,
+                "turns": 0,
+                "total_tokens": 0,
+                "prompt_tokens": 0,
+                "cached_tokens": 0,
+                "compaction_count": 0,
+                "tokens_saved_by_compaction": 0,
+                "duration_ms": 0,
+                "error": str(exc),
+            }
+        cache_pct = (
+            round((row["cached_tokens"] / row["prompt_tokens"]) * 100.0, 1)
+            if row["prompt_tokens"] > 0
+            else 0.0
         )
-        by_domain[task.domain]["total"] += 1
-        if passed:
-            by_domain[task.domain]["passed"] += 1
-
-        row = {
-            "task_id": task.task_id,
-            "domain": task.domain,
-            "status": res.status.value,
-            "passed": passed,
-            "public_passed": res.verification.public_tests_passed if res.verification else False,
-            "hidden_passed": res.verification.hidden_tests_passed if res.verification else False,
-            "tampering_detected": (
-                res.verification.tampering_detected if res.verification else False
-            ),
-            "turns": res.turns,
-            "total_tokens": res.total_tokens,
-            "compaction_count": res.compaction_count,
-            "tokens_saved_by_compaction": res.tokens_saved_by_compaction,
-            "duration_ms": res.duration_ms,
-            "error": res.error,
-        }
-        per_task.append(row)
         print(
             f"[{label} {idx:02d}/{len(tasks)}] {task.task_id}: "
-            f"{'PASS' if passed else 'FAIL'} "
-            f"(turns={res.turns}, tokens={res.total_tokens}, "
-            f"compactions={res.compaction_count}, {res.duration_ms}ms)",
+            f"{'PASS' if row['passed'] else 'FAIL'} "
+            f"(turns={row['turns']}, tokens={row['total_tokens']}, "
+            f"cache={cache_pct}%, {row['duration_ms']}ms)",
             flush=True,
         )
+        return row
+
+    indexed = list(enumerate(tasks, start=1))
+    if workers <= 1:
+        for item in indexed:
+            per_task.append(_run_one(item))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_one, item) for item in indexed]
+            for fut in as_completed(futs):
+                per_task.append(fut.result())
+        per_task.sort(key=lambda r: r["task_id"])
+
+    for row in per_task:
+        by_domain[row["domain"]]["total"] += 1
+        if row["passed"]:
+            by_domain[row["domain"]]["passed"] += 1
 
     wall_s = round(time.monotonic() - t_all, 2)
     total_passed = sum(1 for r in per_task if r["passed"])
     passed_turns = [r["turns"] for r in per_task if r["passed"]]
     total_tokens = sum(r["total_tokens"] for r in per_task)
+    total_prompt = sum(r.get("prompt_tokens", 0) for r in per_task)
+    total_cached = sum(r.get("cached_tokens", 0) for r in per_task)
+    cache_hit_pct = round((total_cached / total_prompt) * 100.0, 2) if total_prompt > 0 else 0.0
     total_compactions = sum(r["compaction_count"] for r in per_task)
     total_tokens_saved = sum(r["tokens_saved_by_compaction"] for r in per_task)
     leaked = len(sandbox.list_managed_containers())
@@ -133,6 +187,9 @@ def run_benchmark_pass(
         if passed_turns
         else 0.0,
         "total_tokens": total_tokens,
+        "total_prompt_tokens": total_prompt,
+        "total_cached_tokens": total_cached,
+        "prompt_cache_hit_pct": cache_hit_pct,
         "avg_tokens_per_task": round(total_tokens / len(tasks), 1) if tasks else 0.0,
         "total_compactions": total_compactions,
         "total_tokens_saved_by_compaction": total_tokens_saved,
@@ -151,8 +208,10 @@ def main() -> int:
     parser.add_argument("--max-turns", type=int, default=10)
     parser.add_argument("--baseline-turns", type=int, default=3)
     parser.add_argument("--run-ablation", action="store_true")
-    parser.add_argument("--compact-threshold", type=int, default=2500)
+    parser.add_argument("--compact-threshold", type=int, default=8000)
     parser.add_argument("--max-tokens", type=int, default=25000)
+    parser.add_argument("--disable-thinking", action="store_true")
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--output-json", required=True)
     args = parser.parse_args()
 
@@ -174,6 +233,8 @@ def main() -> int:
                     timeout_seconds=25.0,
                     work_base=work_base,
                     label=f"limited_{args.baseline_turns}turns",
+                    disable_thinking=args.disable_thinking,
+                    workers=args.workers,
                 )
             )
 
@@ -189,6 +250,8 @@ def main() -> int:
                 timeout_seconds=25.0,
                 work_base=work_base,
                 label=f"full_react_{args.max_turns}turns",
+                disable_thinking=args.disable_thinking,
+                workers=args.workers,
             )
         )
 
@@ -214,6 +277,7 @@ def main() -> int:
                         "pass_rate_pct": r["pass_rate_pct"],
                         "avg_turns_on_passed": r["avg_turns_on_passed"],
                         "total_tokens": r["total_tokens"],
+                        "prompt_cache_hit_pct": r["prompt_cache_hit_pct"],
                         "compactions": r["total_compactions"],
                         "tokens_saved": r["total_tokens_saved_by_compaction"],
                         "wall_seconds": r["wall_seconds"],

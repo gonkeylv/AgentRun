@@ -78,6 +78,8 @@ class CodingRunResult(BaseModel):
     repo_dir: str
     turns: int = 0
     total_tokens: int = 0
+    prompt_tokens: int = 0
+    cached_tokens: int = 0
     compaction_count: int = 0
     tokens_saved_by_compaction: int = 0
     healed_tool_calls: int = 0
@@ -583,6 +585,8 @@ class CodingReActRunner:
 
         compaction_count = 0
         tokens_saved = 0
+        total_prompt_tokens = 0
+        total_cached_tokens = 0
         last_error = ""
         agent_summary = ""
         final_verification: CodingVerificationResult | None = None
@@ -654,6 +658,8 @@ class CodingReActRunner:
 
             # 3. Call LLM with protocol-validated message history
             llm_resp = self.llm_client.chat(messages, openai_tools)
+            total_prompt_tokens += llm_resp.prompt_tokens
+            total_cached_tokens += llm_resp.cached_tokens
             within_tokens, budget_after = self.store.record_token_usage(
                 run_id, llm_resp.total_tokens, step_id=f"turn_{turn}"
             )
@@ -667,6 +673,7 @@ class CodingReActRunner:
                     "tool_calls": [tc.model_dump() for tc in llm_resp.tool_calls],
                     "usage": {
                         "prompt_tokens": llm_resp.prompt_tokens,
+                        "cached_tokens": llm_resp.cached_tokens,
                         "completion_tokens": llm_resp.completion_tokens,
                         "total_tokens": llm_resp.total_tokens,
                     },
@@ -883,6 +890,8 @@ class CodingReActRunner:
                         repo_dir=str(orig_repo),
                         turns=turn,
                         total_tokens=total_toks,
+                        prompt_tokens=total_prompt_tokens,
+                        cached_tokens=total_cached_tokens,
                         compaction_count=compaction_count,
                         tokens_saved_by_compaction=tokens_saved,
                         healed_tool_calls=healed_calls,
@@ -933,6 +942,73 @@ class CodingReActRunner:
                 )
                 messages.append({"role": "user", "content": feedback})
 
+        # End-of-budget final verification (SWE-agent standard): evaluate any non-empty patch
+        # even if the model reached max_turns without invoking `finish`.
+        end_patch = extract_unified_patch(orig_repo, work_repo)
+        if end_patch.patch_text.strip():
+            ver = self.verifier.verify(
+                original_repo=orig_repo,
+                modified_repo=work_repo,
+                run_id=run_id,
+                hidden_tests_dir=hidden_dir,
+                require_non_empty_patch=True,
+            )
+            final_verification = ver
+            if ver.passed:
+                self.store.append_event(
+                    run_id,
+                    "coding_verification_passed",
+                    {
+                        "turn": turn,
+                        "end_of_budget_eval": True,
+                        "changed_files": ver.changed_files,
+                        "patch_sha256": ver.patch_sha256,
+                    },
+                )
+                self._assert_lease_held(run_id, worker_id, lease_epoch, heartbeat)
+                budget_now = self.store.get_budget(run_id)
+                total_toks = budget_now.used_tokens if budget_now else 0
+                published = self._publish_coding_artifacts(
+                    run_id=run_id,
+                    output_dir=output_dir,
+                    verification=ver,
+                    messages=messages,
+                    turns=turn,
+                    total_tokens=total_toks,
+                    compaction_count=compaction_count,
+                    healed_calls=healed_calls,
+                    summary_note="Verified automatically at end of turn budget.",
+                )
+                self.store.record_published_artifacts(run_id, published)
+                self.store.update_run_status(
+                    run_id,
+                    RunStatus.SUCCEEDED,
+                    error=None,
+                    event_type="run_succeeded",
+                    event_payload={"output_dir": str(output_dir), "turns": turn},
+                )
+                result = CodingRunResult(
+                    run_id=run_id,
+                    status=RunStatus.SUCCEEDED,
+                    goal=run.goal,
+                    repo_dir=str(orig_repo),
+                    turns=turn,
+                    total_tokens=total_toks,
+                    prompt_tokens=total_prompt_tokens,
+                    cached_tokens=total_cached_tokens,
+                    compaction_count=compaction_count,
+                    tokens_saved_by_compaction=tokens_saved,
+                    healed_tool_calls=healed_calls,
+                    verification=ver,
+                    artifacts=published,
+                    output_dir=str(output_dir),
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                _atomic_write_text(
+                    output_dir / "run_result.json", result.model_dump_json(indent=2) + "\n"
+                )
+                return result
+
         # Exhausted max_turns without passing verification
         budget_end = self.store.get_budget(run_id)
         err = f"Coding task did not pass verification within max_turns={self.max_turns}."
@@ -950,6 +1026,8 @@ class CodingReActRunner:
             repo_dir=str(orig_repo),
             turns=turn,
             total_tokens=budget_end.used_tokens if budget_end else 0,
+            prompt_tokens=total_prompt_tokens,
+            cached_tokens=total_cached_tokens,
             compaction_count=compaction_count,
             tokens_saved_by_compaction=tokens_saved,
             healed_tool_calls=healed_calls,

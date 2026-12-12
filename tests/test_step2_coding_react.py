@@ -467,3 +467,53 @@ def test_react_token_budget_persists_across_crash_and_emits_wip_patch(tmp_path: 
     # Confirm serialized verification JSON is absent when stopped for budget
     assert not (out_dir / "verification.json").exists()
     assert json.loads(json.dumps({"ok": True}))["ok"] is True
+
+
+def test_react_end_of_budget_auto_verifies_valid_patch_and_tracks_cache(tmp_path: Path) -> None:
+    repo, hidden = _make_buggy_repo(tmp_path)
+    data_dir = tmp_path / "eob_data"
+    out_dir = tmp_path / "eob_out"
+    store = SQLiteStore(data_dir / "agentrun.db")
+
+    # Model fixes the bug on turn 1 but reaches max_turns=1 without calling `finish`
+    client = ScriptedToolClient(
+        responses=[
+            LLMResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="eob1",
+                        tool_name="edit_file",
+                        arguments={
+                            "path": "src/paginator.py",
+                            "old_text": "    start = page * page_size",
+                            "new_text": "    start = (page - 1) * page_size",
+                        },
+                    )
+                ],
+                prompt_tokens=1000,
+                cached_tokens=850,
+                total_tokens=1100,
+            )
+        ]
+    )
+    runner = CodingReActRunner(
+        store=store,
+        sandbox=DockerSandbox(),
+        llm_client=client,
+        work_root=data_dir / "workspaces",
+        max_turns=1,
+    )
+    run_id, _ = runner.submit(
+        repo_dir=repo,
+        goal="Fix paginator without explicit finish call",
+        output_dir=out_dir,
+        hidden_tests_dir=hidden,
+        request_key="eob-auto-verify-1",
+    )
+    res = runner.execute_run(run_id)
+    assert res.status == RunStatus.SUCCEEDED, res.error
+    assert res.prompt_tokens == 1000
+    assert res.cached_tokens == 850
+    assert (out_dir / "solution.patch").is_file()
+    assert DockerSandbox().list_managed_containers(run_id=run_id) == []
+
