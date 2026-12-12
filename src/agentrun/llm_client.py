@@ -175,19 +175,29 @@ class OpenAICompatToolClient(ToolCallingClient):
 
         with httpx.Client(timeout=self.timeout_seconds) as client:
             resp: httpx.Response | None = None
-            for attempt in range(5):
-                resp = client.post(url, headers=headers, json=payload)
+            last_exc: Exception | None = None
+            for attempt in range(6):
+                try:
+                    resp = client.post(url, headers=headers, json=payload)
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_exc = exc
+                    if attempt < 5:
+                        time.sleep(2.0 * (2**attempt))
+                        continue
+                    raise
                 if resp.status_code == 400 and "thinking" in resp.text and "thinking" in payload:
                     payload.pop("thinking", None)
                     resp = client.post(url, headers=headers, json=payload)
                 if resp.status_code == 400 and "tool_choice" in resp.text:
                     payload.pop("tool_choice", None)
                     resp = client.post(url, headers=headers, json=payload)
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
-                    time.sleep(1.5 * (2**attempt))
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 5:
+                    time.sleep(2.0 * (2**attempt))
                     continue
                 break
-            assert resp is not None
+            if resp is None:
+                assert last_exc is not None
+                raise last_exc
             resp.raise_for_status()
             body = resp.json()
 

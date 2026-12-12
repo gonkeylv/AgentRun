@@ -113,6 +113,7 @@ class CodingVerifier:
         run_id: str,
         hidden_tests_dir: Path | None = None,
         require_non_empty_patch: bool = False,
+        run_public_tests: bool = True,
     ) -> CodingVerificationResult:
         patch: PatchSummary = extract_unified_patch(original_repo, modified_repo)
         errors: list[str] = []
@@ -177,16 +178,19 @@ class CodingVerifier:
                         errors=errors,
                     )
 
-            # 1. Run public tests in a fresh :ro hardened container
-            public_ok, public_out = self._run_ro_pytest(
-                ro_repo_dir=clean_repo,
-                scratch_dir=scratch,
-                target="/workspace/input",
-                run_id=run_id,
-                step_id="verify-public",
-            )
-            if not public_ok:
-                errors.append("Public test suite failed during clean verification.")
+            # 1. Run public tests in a fresh :ro hardened container (if repo ships public tests)
+            if run_public_tests:
+                public_ok, public_out = self._run_ro_pytest(
+                    ro_repo_dir=clean_repo,
+                    scratch_dir=scratch,
+                    target="/workspace/input",
+                    run_id=run_id,
+                    step_id="verify-public",
+                )
+                if not public_ok:
+                    errors.append("Public test suite failed during clean verification.")
+            else:
+                public_ok, public_out = True, "(skipped: external official test suite only)"
 
             # 2. Run host-only hidden tests in a fresh :ro hardened container
             hidden_ok = True

@@ -295,3 +295,95 @@ def test_harness_v2_ast_syntax_guard_and_indent_normalized_edit(tmp_path: Path) 
     assert "indent-normalized" in r_fuzzy.output
     assert "    start = (page - 1) * page_size" in target_file.read_text(encoding="utf-8")
 
+
+def test_external_tests_dir_pytest_feedback_keeps_read_file_jailed(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    ext_tests = tmp_path / "external_tests"
+    repo.mkdir()
+    ext_tests.mkdir()
+    (repo / "calc.py").write_text("def add(a: int, b: int) -> int:\n    return a - b\n", "utf-8")
+    (ext_tests / "test_calc.py").write_text(
+        "from calc import add\n\ndef test_add() -> None:\n    assert add(2, 3) == 5\n", "utf-8"
+    )
+
+    sandbox = DockerSandbox(default_limits=SandboxLimits(timeout_seconds=20.0))
+    tools = CodingToolRegistry(sandbox)
+
+    # read_file MUST remain jailed inside repo_dir (cannot read held-out external tests)
+    r_escape = tools.execute(
+        ToolCall(
+            call_id="ext-read",
+            tool_name="read_file",
+            arguments={"path": "../external_tests/test_calc.py"},
+        ),
+        repo_dir=repo,
+        run_id="ext-jail",
+        step_id="read",
+        external_tests_dir=ext_tests,
+    )
+    assert r_escape.ok is False
+    assert r_escape.error_code == "PATH_VIOLATION"
+
+    # run_pytest executes held-out external tests inside :ro Docker and reports failure + note
+    r_fail = tools.execute(
+        ToolCall(call_id="ext-fail", tool_name="run_pytest", arguments={}),
+        repo_dir=repo,
+        run_id="ext-jail",
+        step_id="pytest-fail",
+        external_tests_dir=ext_tests,
+    )
+    assert r_fail.ok is False
+    assert "Official tests run externally" in r_fail.output
+
+    # Fixing calc.py passes external tests via run_pytest and CodingVerifier(run_public_tests=False)
+    (repo / "calc.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", "utf-8")
+    r_ok = tools.execute(
+        ToolCall(call_id="ext-pass", tool_name="run_pytest", arguments={}),
+        repo_dir=repo,
+        run_id="ext-jail",
+        step_id="pytest-pass",
+        external_tests_dir=ext_tests,
+    )
+    assert r_ok.ok is True
+    assert "1 passed" in r_ok.output
+    assert sandbox.list_managed_containers(run_id="ext-jail") == []
+
+
+def test_extract_unified_patch_handles_added_and_deleted_files_with_git_apply(
+    tmp_path: Path,
+) -> None:
+    orig = tmp_path / "orig"
+    mod = tmp_path / "mod"
+    orig.mkdir()
+    mod.mkdir()
+    (orig / "keep.py").write_text("X = 1\n", encoding="utf-8")
+    (orig / "drop.py").write_text("Y = 2\n", encoding="utf-8")
+    (mod / "keep.py").write_text("X = 2\n", encoding="utf-8")
+    (mod / "helper.py").write_text("Z = 3\n", encoding="utf-8")
+
+    patch = extract_unified_patch(orig, mod)
+    assert "new file mode 100644" in patch.patch_text
+    assert "deleted file mode 100644" in patch.patch_text
+    assert patch.added_files == ["helper.py"]
+    assert patch.deleted_files == ["drop.py"]
+
+    # Verify git apply accepts the generated patch cleanly onto a fresh snapshot
+    verifier = CodingVerifier(DockerSandbox(default_limits=SandboxLimits(timeout_seconds=20.0)))
+    ext_tests = tmp_path / "tests"
+    ext_tests.mkdir()
+    (ext_tests / "test_patch.py").write_text(
+        "import helper, keep\n\ndef test_vals() -> None:\n"
+        "    assert keep.X == 2 and helper.Z == 3\n",
+        encoding="utf-8",
+    )
+    res = verifier.verify(
+        original_repo=orig,
+        modified_repo=mod,
+        run_id="patch-add-del",
+        hidden_tests_dir=ext_tests,
+        require_non_empty_patch=True,
+        run_public_tests=False,
+    )
+    assert res.passed is True, res.errors
+
+

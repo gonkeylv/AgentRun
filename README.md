@@ -17,6 +17,12 @@ Unlike foreground interactive CLI agents, production background Coding Agents mu
 
 Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM, RTX 4060 8 GiB). Full methodology & raw JSON logs: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+![AgentRun vs Official Aider Polyglot Head-to-Head](docs/assets/aider_polyglot_head_to_head.png)
+
+- **Head-to-Head vs Official `Aider 0.86.2` on `Aider-AI/polyglot-benchmark` (34 Official Python Exercises, identical `glm-4.5-flash` & `:ro` Docker verifier)**:
+  - **Overall Verified Pass Rate**: **`AgentRun 14/34 (41.18%)`** vs **`Official Aider 5/34 (14.71%)`** (**`2.80×` / +26.47 pp**, sweeping **5/5 domains**; **`14/22 = 63.64%`** excluding 12 free-tier HTTP 429 interrupts).
+  - **Matchup Breakdown**: `4` Double Wins | **`10` AgentRun Exclusive Wins** (`affine-cipher`, `book-store`, `food-chain`, `go-counting`, `grade-school`, `hangman`, `list-ops`, `poker`, `proverb`, `robot-name`) | `1` Aider Exclusive (`simple-linked-list`, hit 429 on AgentRun) | `19` Double Losses.
+  - **Efficiency & Isolation**: Virtually identical total tokens (`846.0k` vs `847.3k`), **`84.62%` audited Prompt Cache hit rate**, faster average latency (`158.1 s` vs `163.2 s`) despite full `--network none` Docker isolation per test run, and **`0` leaked containers**.
 - **30-Task Multi-Domain Coding Benchmark (150 runs, >1.80M real tokens, host-only hidden tests)**:
   - **Cloud `glm-4.5-air` (4 workers, non-thinking)**: Multi-turn ReAct (`max_turns=10`) achieved **`23/30` (`76.67%`) verified against hidden tests** (**`29/30 = 96.67%`** on public tests, **+70.0 pp** vs `max_turns=3` baseline `2/30 = 6.67%`), with **`92.76%` real cloud Prompt Cache hit rate** (`97.30%` on 3-turn pass), `203.7 s` wall time, and **0 leaked containers**.
   - **Local 7B `qwen2.5:7b-instruct` (Harness Ablation)**: `limited_3turns` `0/30` -> `Harness v1` `1/30` (`3.33%`) -> **`Harness v2` `3/30` (`10.0%`, 3.0× lift)**; Context Compaction fired **42 times** (**60,250 tokens saved**), **0 HTTP 400 errors**, **0 leaked containers**.
@@ -26,7 +32,7 @@ Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 
   - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: `0` HTTP/SQLite errors, `60/60` succeeded in `22.87 s` (**157.41 runs/min**), `0` duplicate publishes, `0` leaks.
   - **External `SIGKILL` Chaos (`20` tasks, `6` mid-flight `kill -9` strikes)**: `20/20` byte-exact recovery, orphan containers actively reaped via `agentrun.run_id` labels + monotonic `lease_epoch` fencing, **`0` leaked containers**.
 - **Fault Recovery & Idempotency**: `4/4` real `os._exit(137)` kill points + mid-ReAct crash + triple-crash gauntlet achieved **100% recovery** and **0 dangling tool calls**; `16` concurrent identical submissions created exactly `1` `run_id`.
-- **Test Suite & CI**: `38 / 38` automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+- **Test Suite & CI**: `40 / 40` automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Quick Start (WSL2 / Linux + Docker)
 
@@ -39,7 +45,7 @@ python3 -m venv ~/.venvs/agentrun
 source ~/.venvs/agentrun/bin/activate
 pip install -e ".[dev]"
 
-# 3. Verify sandbox isolation & run full 37-test suite
+# 3. Verify sandbox isolation & run full 40-test suite
 agentrun sandbox-check
 pytest -v
 

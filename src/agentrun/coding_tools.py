@@ -239,12 +239,14 @@ def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSumm
             mod_lines = mod_text.splitlines(keepends=True)
             from_header = "/dev/null"
             to_header = f"b/{rel}"
+            mode_header = "new file mode 100644\n"
         elif orig_text is not None and mod_text is None:
             deleted.append(rel)
             orig_lines = orig_text.splitlines(keepends=True)
             mod_lines = []
             from_header = f"a/{rel}"
             to_header = "/dev/null"
+            mode_header = "deleted file mode 100644\n"
         else:
             assert orig_text is not None and mod_text is not None
             changed.append(rel)
@@ -252,6 +254,7 @@ def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSumm
             mod_lines = mod_text.splitlines(keepends=True)
             from_header = f"a/{rel}"
             to_header = f"b/{rel}"
+            mode_header = ""
 
         if _is_test_relpath(rel):
             modified_tests.append(rel)
@@ -272,7 +275,9 @@ def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSumm
             )
         )
         if diff_lines:
-            diff_chunks.append(f"diff --git a/{rel} b/{rel}\n" + "".join(diff_lines))
+            diff_chunks.append(
+                f"diff --git a/{rel} b/{rel}\n{mode_header}" + "".join(diff_lines)
+            )
 
     patch_text = "".join(diff_chunks)
     patch_sha = hashlib.sha256(patch_text.encode("utf-8")).hexdigest()
@@ -290,6 +295,7 @@ _PYTEST_RUNNER_CODE = r"""
 import json, os, subprocess, sys
 
 cfg = json.loads(os.environ["AGENTRUN_PYTEST_ARGS"])
+ext_mode = os.environ.get("AGENTRUN_EXTERNAL_TESTS") == "1"
 cmd = [
     sys.executable,
     "-m",
@@ -302,7 +308,9 @@ cmd = [
 ]
 if cfg.get("keyword"):
     cmd.extend(["-k", cfg["keyword"]])
-if cfg.get("target"):
+if ext_mode:
+    cmd.append("/workspace/input")
+elif cfg.get("target"):
     cmd.append(cfg["target"])
 
 env = dict(os.environ)
@@ -385,6 +393,7 @@ class CodingToolRegistry:
         run_id: str,
         step_id: str,
         limits: SandboxLimits | None = None,
+        external_tests_dir: Path | None = None,
     ) -> ToolResult:
         """Validate and execute a coding tool call. Never raises."""
         started = time.monotonic()
@@ -431,7 +440,15 @@ class CodingToolRegistry:
             if isinstance(args, WriteFileArgs):
                 return self._do_write_file(tool_call, repo_dir, args, started)
             if isinstance(args, RunPytestArgs):
-                return self._do_run_pytest(tool_call, repo_dir, args, run_id, step_id, limits)
+                return self._do_run_pytest(
+                    tool_call,
+                    repo_dir,
+                    args,
+                    run_id,
+                    step_id,
+                    limits,
+                    external_tests_dir=external_tests_dir,
+                )
             if isinstance(args, FinishTaskArgs):
                 return ToolResult(
                     call_id=tool_call.call_id,
@@ -710,6 +727,8 @@ class CodingToolRegistry:
         run_id: str,
         step_id: str,
         limits: SandboxLimits | None,
+        *,
+        external_tests_dir: Path | None = None,
     ) -> ToolResult:
         if args.target:
             if not _SAFE_PYTEST_TARGET_RE.match(args.target) or ".." in args.target:
@@ -729,18 +748,23 @@ class CodingToolRegistry:
                 error_message=f"Unsafe pytest -k expression: '{args.keyword}'",
             )
 
-        # Mount an empty read-only input dir and mount repo_dir as /workspace/work
+        # Mount external_tests_dir (if provided) or an empty dir as /workspace/input:ro
         eff_maxfail = args.maxfail if 1 <= args.maxfail <= 50 else 5
         eff_args = args.model_copy(update={"maxfail": eff_maxfail})
-        empty_in = repo_dir.parent / ".empty-input"
-        empty_in.mkdir(parents=True, exist_ok=True)
+        env_vars = {"AGENTRUN_PYTEST_ARGS": eff_args.model_dump_json()}
+        if external_tests_dir is not None and external_tests_dir.is_dir():
+            mount_in = external_tests_dir
+            env_vars["AGENTRUN_EXTERNAL_TESTS"] = "1"
+        else:
+            mount_in = repo_dir.parent / ".empty-input"
+            mount_in.mkdir(parents=True, exist_ok=True)
         exec_res = self.sandbox.run_python(
             code=_PYTEST_RUNNER_CODE,
-            input_dir=empty_in,
+            input_dir=mount_in,
             work_dir=repo_dir,
             run_id=run_id,
             step_id=step_id,
-            env={"AGENTRUN_PYTEST_ARGS": eff_args.model_dump_json()},
+            env=env_vars,
             limits=limits,
         )
 
@@ -781,6 +805,12 @@ class CodingToolRegistry:
             hint = ""
             if exec_res.exit_code in (4, 5):
                 hint = "\n[Hint] No tests ran. Call run_pytest with {} (empty target and keyword)."
+            elif external_tests_dir is not None:
+                hint = (
+                    "\n[Note] Official tests run externally in read-only sandbox (not inside "
+                    "workspace). Do NOT try to read test files; fix the solution file directly "
+                    "and re-run run_pytest({})."
+                )
             return ToolResult(
                 call_id=tool_call.call_id,
                 tool_name=tool_call.tool_name,

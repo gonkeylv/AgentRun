@@ -1,0 +1,942 @@
+{
+  "timestamp_utc": "2026-12-12T09:22:50.100490+00:00",
+  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "benchmark": "Aider-AI/polyglot-benchmark (Python)",
+  "model": "glm-4.5-flash",
+  "disable_thinking": true,
+  "aider_version": "aider 0.86.2",
+  "total_tasks": 34,
+  "wall_seconds": 3354.29,
+  "leaked_containers": 0,
+  "summary": {
+    "agentrun_passed": 14,
+    "agentrun_pass_rate_pct": 41.18,
+    "aider_passed": 5,
+    "aider_pass_rate_pct": 14.71,
+    "double_win_count": 4,
+    "agentrun_exclusive_count": 10,
+    "aider_exclusive_count": 1,
+    "double_loss_count": 19,
+    "agentrun_exclusive_tasks": [
+      "affine-cipher",
+      "book-store",
+      "food-chain",
+      "go-counting",
+      "grade-school",
+      "hangman",
+      "list-ops",
+      "poker",
+      "proverb",
+      "robot-name"
+    ],
+    "aider_exclusive_tasks": [
+      "simple-linked-list"
+    ],
+    "double_loss_tasks": [
+      "bowling",
+      "connect",
+      "dominoes",
+      "dot-dsl",
+      "forth",
+      "paasio",
+      "phone-number",
+      "pig-latin",
+      "pov",
+      "react",
+      "rest-api",
+      "scale-generator",
+      "sgf-parsing",
+      "transpose",
+      "tree-building",
+      "variable-length-quantity",
+      "wordy",
+      "zebra-puzzle",
+      "zipper"
+    ],
+    "agentrun_total_tokens": 846030,
+    "agentrun_prompt_cache_hit_pct": 84.62,
+    "agentrun_avg_duration_ms": 158076.4,
+    "aider_total_tokens": 847270,
+    "aider_avg_duration_ms": 163236.6
+  },
+  "domain_breakdown": {
+    "Parsing & Compilers": {
+      "total": 7,
+      "agentrun_passed": 2,
+      "aider_passed": 1
+    },
+    "Text & Strings": {
+      "total": 7,
+      "agentrun_passed": 4,
+      "aider_passed": 2
+    },
+    "Algorithms & Puzzles": {
+      "total": 7,
+      "agentrun_passed": 3,
+      "aider_passed": 1
+    },
+    "Data Structures & Graphs": {
+      "total": 7,
+      "agentrun_passed": 2,
+      "aider_passed": 1
+    },
+    "Simulation & Systems": {
+      "total": 6,
+      "agentrun_passed": 3,
+      "aider_passed": 0
+    }
+  },
+  "tasks": [
+    {
+      "exercise_id": "affine-cipher",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 4,
+        "total_tokens": 13948,
+        "prompt_tokens": 12871,
+        "cached_tokens": 9682,
+        "compactions": 0,
+        "duration_ms": 42079,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 22900,
+        "received_tokens": 3860,
+        "total_tokens": 26760,
+        "duration_ms": 136532,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "beer-song",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 42827,
+        "prompt_tokens": 41548,
+        "cached_tokens": 34553,
+        "compactions": 1,
+        "duration_ms": 50419,
+        "error": null
+      },
+      "aider": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_code": 0,
+        "sent_tokens": 3900,
+        "received_tokens": 358,
+        "total_tokens": 4258,
+        "duration_ms": 15979,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "book-store",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 46878,
+        "prompt_tokens": 43546,
+        "cached_tokens": 36577,
+        "compactions": 1,
+        "duration_ms": 147883,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 23300,
+        "received_tokens": 1962,
+        "total_tokens": 25262,
+        "duration_ms": 198189,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "bottle-song",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 8,
+        "total_tokens": 36630,
+        "prompt_tokens": 35024,
+        "cached_tokens": 30749,
+        "compactions": 0,
+        "duration_ms": 82272,
+        "error": null
+      },
+      "aider": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_code": 0,
+        "sent_tokens": 14500,
+        "received_tokens": 1250,
+        "total_tokens": 15750,
+        "duration_ms": 110009,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "bowling",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 50391,
+        "prompt_tokens": 46871,
+        "cached_tokens": 38387,
+        "compactions": 2,
+        "duration_ms": 212850,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 50000,
+        "received_tokens": 2029,
+        "total_tokens": 52029,
+        "duration_ms": 215217,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "connect",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 45142,
+        "prompt_tokens": 42633,
+        "cached_tokens": 33735,
+        "compactions": 1,
+        "duration_ms": 373883,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 30700,
+        "received_tokens": 3878,
+        "total_tokens": 34578,
+        "duration_ms": 232468,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "dominoes",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 47600,
+        "prompt_tokens": 44311,
+        "cached_tokens": 36727,
+        "compactions": 1,
+        "duration_ms": 398179,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 23800,
+        "received_tokens": 4791,
+        "total_tokens": 28591,
+        "duration_ms": 189557,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "dot-dsl",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 37109,
+        "prompt_tokens": 35659,
+        "cached_tokens": 31813,
+        "compactions": 0,
+        "duration_ms": 105311,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 22500,
+        "received_tokens": 2003,
+        "total_tokens": 24503,
+        "duration_ms": 90858,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "food-chain",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 43834,
+        "prompt_tokens": 42623,
+        "cached_tokens": 39721,
+        "compactions": 0,
+        "duration_ms": 64916,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 19800,
+        "received_tokens": 2505,
+        "total_tokens": 22305,
+        "duration_ms": 131230,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "forth",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 189473,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "timeout",
+        "exit_code": null,
+        "sent_tokens": 0,
+        "received_tokens": 0,
+        "total_tokens": 0,
+        "duration_ms": 300039,
+        "error": "Aider timed out after 300s."
+      }
+    },
+    {
+      "exercise_id": "go-counting",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 41204,
+        "prompt_tokens": 39732,
+        "cached_tokens": 32291,
+        "compactions": 0,
+        "duration_ms": 301816,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 20600,
+        "received_tokens": 3568,
+        "total_tokens": 24168,
+        "duration_ms": 195591,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "grade-school",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 33604,
+        "prompt_tokens": 32534,
+        "cached_tokens": 29467,
+        "compactions": 0,
+        "duration_ms": 202754,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 30700,
+        "received_tokens": 1492,
+        "total_tokens": 32192,
+        "duration_ms": 137139,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "grep",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 42046,
+        "prompt_tokens": 39795,
+        "cached_tokens": 31766,
+        "compactions": 1,
+        "duration_ms": 162444,
+        "error": null
+      },
+      "aider": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_code": 0,
+        "sent_tokens": 47700,
+        "received_tokens": 2850,
+        "total_tokens": 50550,
+        "duration_ms": 180832,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "hangman",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 44560,
+        "prompt_tokens": 42815,
+        "cached_tokens": 38933,
+        "compactions": 0,
+        "duration_ms": 144443,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 16400,
+        "received_tokens": 2611,
+        "total_tokens": 19011,
+        "duration_ms": 132450,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "list-ops",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 42739,
+        "prompt_tokens": 40356,
+        "cached_tokens": 37136,
+        "compactions": 0,
+        "duration_ms": 200037,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 11100,
+        "received_tokens": 1009,
+        "total_tokens": 12109,
+        "duration_ms": 75738,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "paasio",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 38622,
+        "prompt_tokens": 37181,
+        "cached_tokens": 33952,
+        "compactions": 0,
+        "duration_ms": 165260,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 25200,
+        "received_tokens": 3568,
+        "total_tokens": 28768,
+        "duration_ms": 269879,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "phone-number",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 93980,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 16400,
+        "received_tokens": 1587,
+        "total_tokens": 17987,
+        "duration_ms": 141022,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "pig-latin",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 49946,
+        "prompt_tokens": 47094,
+        "cached_tokens": 38449,
+        "compactions": 1,
+        "duration_ms": 169474,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 15200,
+        "received_tokens": 1424,
+        "total_tokens": 16624,
+        "duration_ms": 61990,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "poker",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 39582,
+        "prompt_tokens": 37330,
+        "cached_tokens": 29359,
+        "compactions": 1,
+        "duration_ms": 130479,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 42613,
+        "received_tokens": 3903,
+        "total_tokens": 46516,
+        "duration_ms": 228197,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "pov",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 48846,
+        "prompt_tokens": 46576,
+        "cached_tokens": 35862,
+        "compactions": 2,
+        "duration_ms": 121142,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 40000,
+        "received_tokens": 6400,
+        "total_tokens": 46400,
+        "duration_ms": 284975,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "proverb",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 20514,
+        "prompt_tokens": 19770,
+        "cached_tokens": 17829,
+        "compactions": 0,
+        "duration_ms": 83145,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 16500,
+        "received_tokens": 615,
+        "total_tokens": 17115,
+        "duration_ms": 72179,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "react",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 372819,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 20700,
+        "received_tokens": 2202,
+        "total_tokens": 22902,
+        "duration_ms": 161793,
+        "error": "Patch failed clean git apply: error: patch failed: react.py:1\nerror: react.py: patch does not apply"
+      }
+    },
+    {
+      "exercise_id": "rest-api",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 89709,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 27400,
+        "received_tokens": 3558,
+        "total_tokens": 30958,
+        "duration_ms": 207178,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "robot-name",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 18138,
+        "prompt_tokens": 17386,
+        "cached_tokens": 15983,
+        "compactions": 0,
+        "duration_ms": 214335,
+        "error": null
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 11003,
+        "received_tokens": 1209,
+        "total_tokens": 12212,
+        "duration_ms": 71920,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "scale-generator",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 65054,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 23300,
+        "received_tokens": 3041,
+        "total_tokens": 26341,
+        "duration_ms": 172081,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "sgf-parsing",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 273774,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 49900,
+        "received_tokens": 5200,
+        "total_tokens": 55100,
+        "duration_ms": 270058,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "simple-linked-list",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 99136,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_code": 0,
+        "sent_tokens": 18600,
+        "received_tokens": 1242,
+        "total_tokens": 19842,
+        "duration_ms": 87617,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "transpose",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 167814,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 17868,
+        "received_tokens": 1527,
+        "total_tokens": 19395,
+        "duration_ms": 107948,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "tree-building",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 65039,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 22100,
+        "received_tokens": 1755,
+        "total_tokens": 23855,
+        "duration_ms": 116843,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "two-bucket",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 4,
+        "total_tokens": 13796,
+        "prompt_tokens": 12557,
+        "cached_tokens": 10733,
+        "compactions": 0,
+        "duration_ms": 76596,
+        "error": null
+      },
+      "aider": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_code": 0,
+        "sent_tokens": 1500,
+        "received_tokens": 1200,
+        "total_tokens": 2700,
+        "duration_ms": 41634,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "variable-length-quantity",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 112349,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 20800,
+        "received_tokens": 2402,
+        "total_tokens": 23202,
+        "duration_ms": 167990,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "wordy",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 48074,
+        "prompt_tokens": 44105,
+        "cached_tokens": 35251,
+        "compactions": 2,
+        "duration_ms": 234249,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 22100,
+        "received_tokens": 2387,
+        "total_tokens": 24487,
+        "duration_ms": 183925,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "zebra-puzzle",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 96263,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "timeout",
+        "exit_code": null,
+        "sent_tokens": 0,
+        "received_tokens": 0,
+        "total_tokens": 0,
+        "duration_ms": 300011,
+        "error": "Aider timed out after 300s."
+      }
+    },
+    {
+      "exercise_id": "zipper",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 65222,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "aider": {
+        "passed": false,
+        "status": "failed",
+        "exit_code": 0,
+        "sent_tokens": 34500,
+        "received_tokens": 6300,
+        "total_tokens": 40800,
+        "duration_ms": 260975,
+        "error": "Host-only hidden test suite failed."
+      }
+    }
+  ]
+}

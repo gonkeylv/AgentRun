@@ -177,6 +177,8 @@ class CodingReActRunner:
         protect_tests: bool = True,
         fault_injector: ReActFaultInjector | None = None,
         codeatlas_gateway: CodeAtlasGatewayTool | None = None,
+        external_pytest_feedback: bool = False,
+        run_public_tests_in_verify: bool = True,
     ) -> None:
         self.store = store
         self.sandbox = sandbox
@@ -198,6 +200,8 @@ class CodingReActRunner:
         self.keep_recent_messages = keep_recent_messages
         self.protect_tests = protect_tests
         self.fault_injector = fault_injector
+        self.external_pytest_feedback = external_pytest_feedback
+        self.run_public_tests_in_verify = run_public_tests_in_verify
 
     def submit(
         self,
@@ -275,6 +279,13 @@ class CodingReActRunner:
         """Replay persisted SQLite ReAct events into OpenAI messages and heal dangling calls."""
         repo_files = sorted(_iter_repo_files(work_repo).keys())[:100]
         files_block = "\n".join(f"- {p}" for p in repo_files) if repo_files else "(empty)"
+        start_hint = (
+            "Start by reading the stub file, implementing the complete solution with "
+            "`write_file`/`edit_file`, and running `run_pytest` to verify (official tests "
+            "execute externally in a read-only sandbox and are not readable in the workspace)."
+            if self.external_pytest_feedback
+            else "Start by reading the relevant source/test files or running `run_pytest`."
+        )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": _system_prompt(self.protect_tests)},
             {
@@ -282,7 +293,7 @@ class CodingReActRunner:
                 "content": (
                     f"Task goal:\n{run.goal}\n\n"
                     f"Repository files:\n{files_block}\n\n"
-                    "Start by reading the relevant source/test files or running `run_pytest`."
+                    f"{start_hint}"
                 ),
             },
         ]
@@ -798,6 +809,7 @@ class CodingReActRunner:
                         run_id=run_id,
                         step_id=f"turn_{turn}_{tc.tool_name}",
                         limits=step_limits,
+                        external_tests_dir=hidden_dir if self.external_pytest_feedback else None,
                     )
                     # Global stuck-loop steering guard across turns (resets after any file edit)
                     if tc.tool_name in ("list_files", "read_file", "grep_code", "run_pytest"):
@@ -843,6 +855,7 @@ class CodingReActRunner:
                     run_id=run_id,
                     hidden_tests_dir=hidden_dir,
                     require_non_empty_patch=True,
+                    run_public_tests=self.run_public_tests_in_verify,
                 )
                 final_verification = ver
                 if ver.passed:
@@ -952,6 +965,7 @@ class CodingReActRunner:
                 run_id=run_id,
                 hidden_tests_dir=hidden_dir,
                 require_non_empty_patch=True,
+                run_public_tests=self.run_public_tests_in_verify,
             )
             final_verification = ver
             if ver.passed:
