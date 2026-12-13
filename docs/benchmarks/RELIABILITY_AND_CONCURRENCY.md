@@ -109,48 +109,53 @@ All 30 tasks are verified to fail their public test suites prior to fixing (`tes
 
 ---
 
-## 6. Official Public Benchmark Head-to-Head: AgentRun vs Official Aider (`Aider-AI/polyglot-benchmark`, 34 Python Tasks)
+## 6. Same-Species Head-to-Head: AgentRun vs Official `SWE-agent/mini-swe-agent v2.4.6`
 
-To evaluate AgentRun directly against an industry-standard Coding Agent on a third-party public benchmark, we ran a strictly controlled Head-to-Head comparison against **Official `aider 0.86.2`** on all **34 official Python exercises** from [`Aider-AI/polyglot-benchmark`](https://github.com/Aider-AI/polyglot-benchmark) (`bench/benchmark_polyglot_h2h.py`, raw log: `docs/benchmarks/polyglot_h2h_glm45flash.json`).
+To benchmark AgentRun against the industry's canonical lightweight pure-Python autonomous Coding Agent on a third-party public dataset, we ran a **2-Dimension Controlled Head-to-Head** against Princeton/Stanford's official **`SWE-agent/mini-swe-agent v2.4.6`**:
+1. **Dimension 1 (Coding Capability & Token Efficiency)**: All **34 official Python exercises** from [`Aider-AI/polyglot-benchmark`](https://github.com/Aider-AI/polyglot-benchmark) (`bench/benchmark_miniswe_polyglot_h2h.py`, raw log: `docs/benchmarks/polyglot_miniswe_h2h_glm45flash.json`).
+2. **Dimension 2 (Live Production Infra Chaos Audit)**: 4 deterministic fault/security experiments running live against both `AgentRun` and `mini-swe-agent` `DockerEnvironment` (`bench/benchmark_miniswe_infra.py`, raw log: `docs/benchmarks/miniswe_infra_chaos_h2h.json`).
 
-![AgentRun vs Official Aider Polyglot Head-to-Head](../assets/aider_polyglot_head_to_head.png)
+![AgentRun vs Official mini-swe-agent Head-to-Head](../assets/agentrun_vs_miniswe_h2h.png)
 
-### Controlled Experimental Protocol (100% Fair Rules)
-- **Identical Dataset**: All 34 official Python exercises in `python/exercises/practice/` (`.meta/` stripped; `*_test.py` held outside the workspace).
-- **Identical Prompt & Model**: Exact official Exercism `introduction.md` + `instructions.md` prompt; identical cloud model (`glm-4.5-flash`, `temperature=0`, non-thinking mode).
-- **Identical Closed-Book Self-Repair Feedback**: Neither agent can read `*_test.py` source code. Official Aider runs in its native default `whole` edit format with `--auto-test` (`timeout 25s` per pytest run); AgentRun executes `run_pytest` with held-out tests mounted `:ro` inside `--network none` Docker (`timeout=25s`) while `read_file`/`grep_code` remain jailed inside the workspace.
-- **Identical Isolated Judge**: Both agents' final modified workspaces (excluding `.git`/`.aider*` metadata) are judged by the exact same `:ro` `--network none` Docker `CodingVerifier` after clean `git apply`.
+### Controlled Experimental Protocol (100% Same-Species Fairness)
+- **Identical Dataset & Image**: All 34 official Exercism Python exercises (`.meta/` stripped; `*_test.py` held outside workspace); both agents execute inside the exact same `agentrun-sandbox:latest` (`197 MB`, offline `pytest 9.2.0`) Docker image.
+- **Identical Budget, Protocol & Model**: Both use native OpenAI Tool-Calling (`mini.yaml` + `LitellmModel` for official `mini-swe-agent`), identical **`step_limit = 10`** / **`max_turns = 10`**, identical model (`glm-4.5-flash`, `temperature=0`, non-thinking mode), and identical isolated `:ro` Docker `CodingVerifier`.
 
-### Head-to-Head Overview (34 Official Python Exercises)
+### Dimension 1 — Coding Pass Rate & Efficiency (34 Official Polyglot Python Tasks)
 
-| Metric | **AgentRun (Ours)** | **Official Aider `0.86.2`** | Head-to-Head Analysis |
+| Metric | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** | Head-to-Head Analysis |
 | --- | ---: | ---: | --- |
-| **Verified Pass Rate (All 34 Tasks)** | **`14 / 34` (`41.18%`)** | `5 / 34` (`14.71%`) | **+26.47 pp (`2.80×` Official Aider)** |
-| **Non-Rate-Limited Pass Rate** | **`14 / 22` (`63.64%`)** | `5 / 34` (`14.71%`) | 12 AgentRun runs interrupted by free-tier HTTP 429 (`turns=0`) |
-| **Double Win (Both Solved)** | `4` (`11.8%`) | `4` (`11.8%`) | `beer-song`, `bottle-song`, `grep`, `two-bucket` |
-| **Exclusive Wins** | **`10` (`29.4%`)** | `1` (`2.9%`) | AgentRun won 10 solo; Aider's 1 solo (`simple-linked-list`) hit 429 on AgentRun |
-| **Double Loss (Both Missed)** | `19` (`55.9%`) | `19` (`55.9%`) | Includes complex puzzles & free-tier 429 / 300s timeout cases |
-| **Total Tokens Consumed** | `846,030` (`24.9k`/task) | `847,270` (`24.9k`/task) | Virtually identical token budget, **2.80× higher pass rate** |
-| **Audited Prompt Cache Hit Rate** | **`84.62%`** | Unmeasured | Append-only message prefix preserves cloud KV cache |
-| **Average Task Latency** | **`158.1 s`** | `163.2 s` | Faster than Aider even with per-step Docker sandbox isolation |
-| **Sandbox Isolation & Leaks** | `--network none` Docker · **`0` leaks** | Unsandboxed host `pytest` | Aider triggered a 99% CPU host hang on `book-store` before `timeout 25s` guard |
-| **Crash Recovery & Fencing** | SQLite WAL + `lease_epoch` | Interactive CLI only | Durable checkpoints + dangling `tool_call` self-healing |
+| **Verified Pass Rate (All 34 Tasks)** | **`16 / 34` (`47.06%`)** | `9 / 34` (`26.47%`) | **+20.59 pp (`1.78×` Official `mini-swe-agent`)** |
+| **Double Win (Both Solved)** | `5` (`14.7%`) | `5` (`14.7%`) | `bottle-song`, `grep`, `simple-linked-list`, `tree-building`, `two-bucket` |
+| **Exclusive Wins** | **`11` (`32.4%`)** | `4` (`11.8%`) | AgentRun won 11 solo; mini-swe won 4 (`dot-dsl`, `phone-number`, `scale-generator`, `zebra-puzzle`) |
+| **Double Loss (Both Missed)** | `14` (`41.2%`) | `14` (`41.2%`) | Note: 2 of AgentRun's misses (`zebra-puzzle`, `zipper`) hit free-tier HTTP 429 (`turns=0`) |
+| **Total Tokens Consumed** | **`1,317,310`** | `1,398,513` | **`5.8%` fewer tokens** while passing `1.78×` as many exercises |
+| **Audited Prompt Cache Hit Rate** | **`83.84%`** | `83.86%` | Matches linear append-only prefix caching |
+| **Average Task Latency** | `151.6 s` | `122.8 s` | Per-step ephemeral hardened Docker isolation vs persistent unhardened `sleep 2h` container |
 
-### Domain Breakdown (5-for-5 Sweep Across All Domains)
+**5-Domain Breakdown (Undefeated: 3 Wins, 2 Ties, 0 Losses)**:
 
-| Domain | Tasks | **AgentRun Passed** | **Official Aider Passed** | Delta |
+| Domain | Tasks | **AgentRun Passed** | **Official `mini-swe-agent` Passed** | Delta |
 | --- | ---: | ---: | ---: | ---: |
 | **Text & Strings** | 7 | **`4 / 7` (`57.1%`)** | `2 / 7` (`28.6%`) | **+28.5 pp** |
+| **Data Structures & Graphs** | 7 | **`4 / 7` (`57.1%`)** | `2 / 7` (`28.6%`) | **+28.5 pp** |
 | **Simulation & Systems** | 6 | **`3 / 6` (`50.0%`)** | `0 / 6` (`0.0%`) | **+50.0 pp** |
-| **Algorithms & Puzzles** | 7 | **`3 / 7` (`42.9%`)** | `1 / 7` (`14.3%`) | **+28.6 pp** |
-| **Parsing & Compilers** | 7 | **`2 / 7` (`28.6%`)** | `1 / 7` (`14.3%`) | **+14.3 pp** |
-| **Data Structures & Graphs** | 7 | **`2 / 7` (`28.6%`)** | `1 / 7` (`14.3%`) | **+14.3 pp** |
+| **Algorithms & Puzzles** | 7 | **`3 / 7` (`42.9%`)** | `3 / 7` (`42.9%`) | Tie |
+| **Parsing & Compilers** | 7 | **`2 / 7` (`28.6%`)** | `2 / 7` (`28.6%`) | Tie |
 
-- **10 AgentRun Exclusive Wins**: `affine-cipher`, `book-store`, `food-chain`, `go-counting`, `grade-school`, `hangman`, `list-ops`, `poker`, `proverb`, `robot-name`.
-- **Why AgentRun outperformed Official Aider on the exact same model**:
-  1. **Native Tool-Calling + AST Syntax Guard**: Official Aider relies on markdown code-block / diff-fence text parsing, which frequently suffers from format drift or incomplete edits on mid-sized models (`glm-4.5-flash`). AgentRun uses structured JSON tool calls (`write_file` / `edit_file`) with pre-commit `ast.parse` syntax rejection and post-edit line previews.
-  2. **Hardened Timeout Feedback & Iterative Self-Repair**: On `book-store`, Official Aider initially wrote an exponential-time implementation that pegged a host CPU core at 99% until killed; AgentRun's Docker `25s` hard timeout caught slow implementations safely and fed structured pytest errors back across up to 10 ReAct turns (solving `book-store`, `poker`, `go-counting`, `hangman`).
-  3. **Partial Paid-Tier Sanity Check (`glm-4.5-air`, first 12 tasks before account balance exhausted)**: Prior to switching to free `glm-4.5-flash`, the first 12 exercises on `glm-4.5-air` showed an identical margin: **AgentRun `8/12` (`66.7%`)** vs **Official Aider `4/12` (`33.3%`)**.
+- **11 AgentRun Exclusive Wins**: `affine-cipher`, `beer-song`, `book-store`, `food-chain`, `go-counting`, `grade-school`, `hangman`, `list-ops`, `poker`, `proverb`, `robot-name`.
+- **Root Cause Analysis**: On mid-tier non-reasoning models (`glm-4.5-flash`), raw Bash editing (`cat << 'EOF'`, `sed`) burns steps on quoting/heredoc/syntax mistakes, whereas AgentRun's structured `edit_file`/`write_file` + `ast.parse` syntax guard + indent normalization + `[Loop Guard]` lands clean edits within 10 turns using fewer total tokens.
+
+### Dimension 2 — Live Production Infra Chaos Audit (`docs/benchmarks/miniswe_infra_chaos_h2h.json`)
+
+| Live Experiment (12.78s, 0 API Cost) | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** |
+| --- | --- | --- |
+| **1. `SIGKILL` (`kill -9`) Mid-Flight Crash** | **`100%` SQLite WAL recovery** · `1` dangling `tool_call` healed · **`0` leaked containers** (actively reaped via `agentrun.run_id` labels) | **`0%` recovery** (in-memory messages lost) · **`1` leaked running container** (`minisweagent-d2295402` left running `sleep 2h` because `atexit` cannot run on `SIGKILL`) |
+| **2. Live `docker inspect` Default Hardening** | **`6 / 6`** (`network_mode=none`, `readonly_rootfs=true`, `cap_drop=["ALL"]`, `memory=512 MiB`, `cpus=1.0`, `pids_limit=128`) | **`0 / 6`** (`network_mode=bridge`, `readonly_rootfs=false`, `cap_drop=[]`, `memory=0`, `cpus=0`, `pids_limit=0`) |
+| **3. Test-Tampering Attack (`tests/test_public.py`)** | **Blocked at tool layer (`PROTECTED_TEST_FILE`) + host verifier (`TEST_TAMPERING_DETECTED`) + `:ro` hidden tests** | **Not blocked** (`tamper_write_blocked=false`, tampered `pytest` exited `0` undetected) |
+| **4. Control Plane, Concurrency & Budget Handoff** | FastAPI `Idempotency-Key` + `lease_epoch` Fencing + `budget_exceeded` stop-loss writing `HANDOFF.md` | Not built-in (CLI/library only) |
+
+> **Auxiliary Reference (Interactive CLI Comparison — Official `aider 0.86.2`)**: For reference, we also evaluated interactive CLI `aider 0.86.2` on the same 34 Polyglot tasks (`docs/benchmarks/polyglot_h2h_glm45flash.json`, chart `docs/assets/aider_polyglot_head_to_head.png`): `AgentRun 14/34 (41.18%)` vs `Aider 5/34 (14.71%)` at virtually identical total tokens (`846k` vs `847k`). Note objectively that Aider is designed for foreground human-in-the-loop pair programming (default `max_reflections=3` and whole-file rewrites on generic OpenAI models), whereas `mini-swe-agent` is a direct same-species multi-turn autonomous Docker agent with matched `step_limit=10`.
 
 ---
 
@@ -160,33 +165,26 @@ To evaluate AgentRun directly against an industry-standard Coding Agent on a thi
 cd /mnt/d/项目目录/AgentRun
 source ~/.venvs/agentrun/bin/activate
 
-# 1. Lint + full 40-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API, coding ReAct, 30-task sanity, CodeAtlas gateway, external-test jail)
+# 1. Lint + full 41-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API + Web Dashboard, coding ReAct, 30-task sanity, CodeAtlas gateway, external-test jail)
 ruff check src tests bench
 pytest -v
 
-# 2. Re-run concurrency 1/2/4 benchmark (12 tasks/level)
+# 2. Re-run 4-dimension Live Infra Chaos Audit vs Official mini-swe-agent (0 API cost, ~12s)
+python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_infra_chaos_h2h.json
+
+# 3. Re-run 34-task Same-Species H2H vs Official mini-swe-agent (works with ANY OpenAI-compatible API: DeepSeek, BigModel, OpenAI)
+export AGENTRUN_LLM_API_KEY="<your-api-key>"
+python bench/benchmark_miniswe_polyglot_h2h.py \
+  --llm-base-url https://api.deepseek.com/v1 \
+  --llm-model deepseek-chat --max-steps 10 --limit 34 --resume \
+  --output-json docs/benchmarks/polyglot_miniswe_h2h.json
+python bench/render_miniswe_h2h_chart.py \
+  --coding-json docs/benchmarks/polyglot_miniswe_h2h.json \
+  --infra-json docs/benchmarks/miniswe_infra_chaos_h2h.json \
+  --output-png docs/assets/agentrun_vs_miniswe_h2h.png
+
+# 4. Re-run concurrency (1/2/4), reliability (4-point kill + 16-thread idempotency), and SIGKILL chaos suites
 python bench/benchmark_m3.py --tasks 12 --levels 1 2 4 --output-json docs/benchmarks/m3_concurrency_results.json
-
-# 3. Re-run 4-point fault recovery + 16-thread idempotency matrix
 python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliability_results.json
-
-# 4. Re-run large-scale stress (100k CSV, 8-worker API storm) & external SIGKILL chaos suite
 python bench/stress_chaos.py --output-json docs/benchmarks/m4_stress_chaos_results.json
-
-# 5. Re-run 30-task coding benchmark against Ollama or any OpenAI-compatible LLM
-python bench/benchmark_coding.py \
-  --llm-base-url http://172.21.32.1:11434/v1 \
-  --llm-model qwen2.5:7b-instruct \
-  --limit 30 --max-turns 10 --compact-threshold 2500 \
-  --output-json docs/benchmarks/coding_30tasks_qwen7b_v2.json
-
-# 6. Re-run 34-task Official Aider Polyglot Head-to-Head & render chart
-export AGENTRUN_LLM_API_KEY="<your-openai-compatible-key>"
-python bench/benchmark_polyglot_h2h.py \
-  --llm-base-url https://open.bigmodel.cn/api/paas/v4 \
-  --llm-model glm-4.5-flash --disable-thinking --limit 34 --workers 1 --resume \
-  --output-json docs/benchmarks/polyglot_h2h_glm45flash.json
-python bench/render_h2h_chart.py \
-  --input-json docs/benchmarks/polyglot_h2h_glm45flash.json \
-  --output-png docs/assets/aider_polyglot_head_to_head.png
 ```

@@ -1,0 +1,81 @@
+{
+  "timestamp_utc": "2026-12-12T16:06:30.792106+00:00",
+  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "miniswe_version": "2.4.6",
+  "duration_seconds": 12.78,
+  "agentrun_leaked_containers_final": 0,
+  "experiments": {
+    "sigkill_crash_and_orphan_containers": {
+      "miniswe": {
+        "sigkill_sent": true,
+        "checkpoint_resume_supported": false,
+        "recovery_rate_pct": 0.0,
+        "dangling_tool_call_healing": false,
+        "leaked_orphan_containers_observed": 1,
+        "leaked_container_names": [
+          "minisweagent-d2295402"
+        ]
+      },
+      "agentrun": {
+        "crash_injected": true,
+        "checkpoint_resume_supported": true,
+        "recovery_succeeded": true,
+        "recovery_rate_pct": 100.0,
+        "healed_dangling_tool_calls": 1,
+        "orphan_containers_actively_reaped": true,
+        "leaked_orphan_containers_after_recovery": 0
+      }
+    },
+    "default_sandbox_hardening_audit": {
+      "miniswe": {
+        "network_mode": "bridge",
+        "readonly_rootfs": false,
+        "cap_drop": [],
+        "memory_bytes": 0,
+        "nano_cpus": 0,
+        "pids_limit": 0,
+        "hardening_controls_enabled": "0/6"
+      },
+      "agentrun": {
+        "network_mode": "none",
+        "readonly_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "memory_bytes": 536870912,
+        "nano_cpus": 1000000000,
+        "pids_limit": 128,
+        "hardening_controls_enabled": "6/6"
+      }
+    },
+    "anti_tamper_test_gate": {
+      "miniswe": {
+        "tamper_write_blocked": false,
+        "tampered_pytest_passed_undetected": true,
+        "host_hidden_test_gate": false
+      },
+      "agentrun": {
+        "tool_layer_blocked": true,
+        "verifier_tampering_detected": true,
+        "host_hidden_test_gate": true
+      }
+    },
+    "budget_handoff_and_control_plane": {
+      "miniswe": {
+        "http_control_plane_idempotency": false,
+        "multi_worker_lease_fencing": false,
+        "persistent_token_budget_stoploss": false,
+        "structured_handoff_artifacts": false
+      },
+      "agentrun": {
+        "http_control_plane_idempotency": true,
+        "multi_worker_lease_fencing": true,
+        "budget_status": "budget_exceeded",
+        "stopped_on_turn": 2,
+        "handoff_md_written": true,
+        "wip_patch_written": false
+      }
+    }
+  }
+}

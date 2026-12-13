@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+from agentrun.dashboard import DASHBOARD_HTML
+from agentrun.react_runner import _build_repo_manifest
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
 
@@ -30,6 +32,18 @@ class SubmitRunRequest(BaseModel):
     request_key: str | None = None
     max_calls: int = Field(default=20, ge=1, le=500)
     max_tokens: int | None = Field(default=None, ge=1)
+    deadline_seconds: float | None = Field(default=None, gt=0)
+
+
+class SubmitCodingRunRequest(BaseModel):
+    """Request body for dispatching a background Coding Agent job (Mini Codex Cloud)."""
+
+    repo_dir: str
+    goal: str
+    hidden_tests_dir: str | None = None
+    request_key: str | None = None
+    max_calls: int = Field(default=20, ge=1, le=500)
+    max_tokens: int | None = Field(default=80000, ge=1)
     deadline_seconds: float | None = Field(default=None, gt=0)
 
 
@@ -57,6 +71,10 @@ def create_app(
     )
     app.state.store = store
     app.state.data_dir = root
+
+    @app.get("/", response_class=HTMLResponse)
+    def dashboard() -> HTMLResponse:
+        return HTMLResponse(content=DASHBOARD_HTML)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -130,6 +148,69 @@ def create_app(
             "output_dir": record.output_dir,
         }
 
+    @app.post("/coding-runs")
+    def submit_coding_run(
+        req: SubmitCodingRunRequest,
+        response: Response,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> dict[str, Any]:
+        eff_key = idempotency_key or req.request_key
+        if eff_key is not None:
+            existing = store.get_run_by_request_key(eff_key)
+            if existing is not None:
+                response.status_code = 200
+                return {
+                    "run_id": existing.run_id,
+                    "created": False,
+                    "status": existing.status.value,
+                    "request_key": existing.request_key,
+                    "output_dir": existing.output_dir,
+                }
+
+        repo_resolved = Path(req.repo_dir).resolve()
+        if not repo_resolved.is_dir():
+            raise HTTPException(status_code=400, detail=f"repo_dir not found: {req.repo_dir}")
+        hidden_resolved: Path | None = None
+        if req.hidden_tests_dir:
+            hidden_resolved = Path(req.hidden_tests_dir).resolve()
+            if not hidden_resolved.is_dir():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"hidden_tests_dir not found: {req.hidden_tests_dir}",
+                )
+
+        run_id = f"crun-{uuid.uuid4().hex[:12]}"
+        output_dir = outputs_root / run_id
+        manifest = _build_repo_manifest(repo_resolved, work_root / "_manifests")
+        record, created = store.submit_run(
+            goal=req.goal,
+            input_file=manifest,
+            output_dir=output_dir,
+            work_root=work_root,
+            request_key=eff_key,
+            run_id=run_id,
+            max_calls=req.max_calls,
+            max_tokens=req.max_tokens,
+            deadline_seconds=req.deadline_seconds,
+        )
+        if created:
+            store.append_event(
+                record.run_id,
+                "coding_run_configured",
+                {
+                    "original_repo": str(repo_resolved),
+                    "hidden_tests_dir": str(hidden_resolved) if hidden_resolved else None,
+                },
+            )
+        response.status_code = 201 if created else 200
+        return {
+            "run_id": record.run_id,
+            "created": created,
+            "status": record.status.value,
+            "request_key": record.request_key,
+            "output_dir": record.output_dir,
+        }
+
     @app.get("/runs")
     def list_runs() -> dict[str, Any]:
         runs = store.list_runs()
@@ -164,6 +245,7 @@ def create_app(
             "input_file": rec.input_file,
             "output_dir": rec.output_dir,
             "lease_owner": rec.lease_owner,
+            "lease_epoch": rec.lease_epoch,
             "error": rec.error,
             "verification": rec.verification.model_dump() if rec.verification else None,
             "budget": budget.model_dump() if budget else None,

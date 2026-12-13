@@ -86,3 +86,43 @@ def test_api_idempotent_submit_worker_execution_and_artifact_download(tmp_path: 
 
     r_bad = client.get(f"/runs/{run_id}/artifacts/..secret.txt")
     assert r_bad.status_code == 400
+
+
+def test_dashboard_html_and_idempotent_coding_run_dispatch(tmp_path: Path) -> None:
+    data_dir = tmp_path / "dash_data"
+    repo_dir = REPO_ROOT / "examples" / "coding_paginator" / "repo"
+    hidden_dir = REPO_ROOT / "examples" / "coding_paginator" / "hidden_tests"
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    # 1. Self-contained Mini Codex Cloud dashboard serves cleanly at GET /
+    r_ui = client.get("/")
+    assert r_ui.status_code == 200
+    assert "AgentRun Control Plane" in r_ui.text
+    assert "/coding-runs" in r_ui.text
+
+    # 2. Idempotent background coding job submission via POST /coding-runs
+    headers = {"Idempotency-Key": "dash-coding-001"}
+    payload = {
+        "repo_dir": str(repo_dir),
+        "hidden_tests_dir": str(hidden_dir),
+        "goal": "Fix off-by-one bug in paginator.py",
+        "max_tokens": 50000,
+    }
+    r1 = client.post("/coding-runs", json=payload, headers=headers)
+    assert r1.status_code == 201
+    crun_id = r1.json()["run_id"]
+    assert r1.json()["created"] is True
+
+    r2 = client.post("/coding-runs", json=payload, headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["run_id"] == crun_id
+    assert r2.json()["created"] is False
+
+    # 3. Verify coding_run_configured metadata + lease_epoch exposed via GET /runs/{id}
+    r_get = client.get(f"/runs/{crun_id}")
+    assert r_get.status_code == 200
+    assert r_get.json()["lease_epoch"] == 0
+    r_ev = client.get(f"/runs/{crun_id}/events")
+    assert any(e["event_type"] == "coding_run_configured" for e in r_ev.json()["events"])
+

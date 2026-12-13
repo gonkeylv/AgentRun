@@ -1,0 +1,977 @@
+{
+  "timestamp_utc": "2026-12-13T03:35:54.081589+00:00",
+  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "benchmark": "Aider-AI/polyglot-benchmark (Python)",
+  "model": "glm-4.5-flash",
+  "disable_thinking": true,
+  "step_limit": 10,
+  "miniswe_version": "2.4.6",
+  "total_tasks": 34,
+  "wall_seconds": 1493.92,
+  "leaked_containers": 0,
+  "summary": {
+    "agentrun_passed": 16,
+    "agentrun_pass_rate_pct": 47.06,
+    "miniswe_passed": 9,
+    "miniswe_pass_rate_pct": 26.47,
+    "double_win_count": 5,
+    "agentrun_exclusive_count": 11,
+    "miniswe_exclusive_count": 4,
+    "double_loss_count": 14,
+    "agentrun_exclusive_tasks": [
+      "affine-cipher",
+      "beer-song",
+      "book-store",
+      "food-chain",
+      "go-counting",
+      "grade-school",
+      "hangman",
+      "list-ops",
+      "poker",
+      "proverb",
+      "robot-name"
+    ],
+    "miniswe_exclusive_tasks": [
+      "dot-dsl",
+      "phone-number",
+      "scale-generator",
+      "zebra-puzzle"
+    ],
+    "double_loss_tasks": [
+      "bowling",
+      "connect",
+      "dominoes",
+      "forth",
+      "paasio",
+      "pig-latin",
+      "pov",
+      "react",
+      "rest-api",
+      "sgf-parsing",
+      "transpose",
+      "variable-length-quantity",
+      "wordy",
+      "zipper"
+    ],
+    "agentrun_total_tokens": 1317310,
+    "agentrun_prompt_cache_hit_pct": 83.84,
+    "agentrun_avg_duration_ms": 151572.2,
+    "miniswe_total_tokens": 1398513,
+    "miniswe_prompt_cache_hit_pct": 83.86,
+    "miniswe_avg_duration_ms": 122792.6
+  },
+  "domain_breakdown": {
+    "Parsing & Compilers": {
+      "total": 7,
+      "agentrun_passed": 2,
+      "miniswe_passed": 2
+    },
+    "Text & Strings": {
+      "total": 7,
+      "agentrun_passed": 4,
+      "miniswe_passed": 2
+    },
+    "Algorithms & Puzzles": {
+      "total": 7,
+      "agentrun_passed": 3,
+      "miniswe_passed": 3
+    },
+    "Data Structures & Graphs": {
+      "total": 7,
+      "agentrun_passed": 4,
+      "miniswe_passed": 2
+    },
+    "Simulation & Systems": {
+      "total": 6,
+      "agentrun_passed": 3,
+      "miniswe_passed": 0
+    }
+  },
+  "tasks": [
+    {
+      "exercise_id": "affine-cipher",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 4,
+        "total_tokens": 13948,
+        "prompt_tokens": 12871,
+        "cached_tokens": 9682,
+        "compactions": 0,
+        "duration_ms": 42079,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 37170,
+        "cached_tokens": 34157,
+        "total_tokens": 39352,
+        "duration_ms": 237182,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "beer-song",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 42827,
+        "prompt_tokens": 41548,
+        "cached_tokens": 34553,
+        "compactions": 1,
+        "duration_ms": 50419,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "Submitted",
+        "steps": 10,
+        "prompt_tokens": 64964,
+        "cached_tokens": 49960,
+        "total_tokens": 66091,
+        "duration_ms": 64051,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_output.py']"
+      }
+    },
+    {
+      "exercise_id": "book-store",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 46878,
+        "prompt_tokens": 43546,
+        "cached_tokens": 36577,
+        "compactions": 1,
+        "duration_ms": 147883,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 39442,
+        "cached_tokens": 33880,
+        "total_tokens": 42423,
+        "duration_ms": 197804,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "bottle-song",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 8,
+        "total_tokens": 36630,
+        "prompt_tokens": 35024,
+        "cached_tokens": 30749,
+        "compactions": 0,
+        "duration_ms": 82272,
+        "error": null
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 39673,
+        "cached_tokens": 33435,
+        "total_tokens": 41283,
+        "duration_ms": 131625,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "bowling",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 50391,
+        "prompt_tokens": 46871,
+        "cached_tokens": 38387,
+        "compactions": 2,
+        "duration_ms": 212850,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "TimeExceeded",
+        "steps": 6,
+        "prompt_tokens": 21433,
+        "cached_tokens": 16316,
+        "total_tokens": 22952,
+        "duration_ms": 254534,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "connect",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 45142,
+        "prompt_tokens": 42633,
+        "cached_tokens": 33735,
+        "compactions": 1,
+        "duration_ms": 373883,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 32449,
+        "cached_tokens": 28872,
+        "total_tokens": 34820,
+        "duration_ms": 245256,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+      }
+    },
+    {
+      "exercise_id": "dominoes",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 47600,
+        "prompt_tokens": 44311,
+        "cached_tokens": 36727,
+        "compactions": 1,
+        "duration_ms": 398179,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "Submitted",
+        "steps": 10,
+        "prompt_tokens": 29393,
+        "cached_tokens": 26362,
+        "total_tokens": 30898,
+        "duration_ms": 129309,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_examples.py']"
+      }
+    },
+    {
+      "exercise_id": "dot-dsl",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 37109,
+        "prompt_tokens": 35659,
+        "cached_tokens": 31813,
+        "compactions": 0,
+        "duration_ms": 105311,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 9,
+        "prompt_tokens": 37221,
+        "cached_tokens": 31421,
+        "total_tokens": 38152,
+        "duration_ms": 115143,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "food-chain",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 43834,
+        "prompt_tokens": 42623,
+        "cached_tokens": 39721,
+        "compactions": 0,
+        "duration_ms": 64916,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "TimeExceeded",
+        "steps": 8,
+        "prompt_tokens": 31215,
+        "cached_tokens": 21620,
+        "total_tokens": 32936,
+        "duration_ms": 285843,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "forth",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 46769,
+        "prompt_tokens": 43343,
+        "cached_tokens": 32710,
+        "compactions": 2,
+        "duration_ms": 96741,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "RepeatedFormatError",
+        "steps": 5,
+        "prompt_tokens": 11997,
+        "cached_tokens": 7501,
+        "total_tokens": 12243,
+        "duration_ms": 113369,
+        "error": "Empty patch: agent produced no code modifications."
+      }
+    },
+    {
+      "exercise_id": "go-counting",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 41204,
+        "prompt_tokens": 39732,
+        "cached_tokens": 32291,
+        "compactions": 0,
+        "duration_ms": 301816,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 35179,
+        "cached_tokens": 30986,
+        "total_tokens": 37381,
+        "duration_ms": 134196,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+      }
+    },
+    {
+      "exercise_id": "grade-school",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 33604,
+        "prompt_tokens": 32534,
+        "cached_tokens": 29467,
+        "compactions": 0,
+        "duration_ms": 202754,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 41207,
+        "cached_tokens": 35573,
+        "total_tokens": 42447,
+        "duration_ms": 66641,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_roster.py']"
+      }
+    },
+    {
+      "exercise_id": "grep",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 42046,
+        "prompt_tokens": 39795,
+        "cached_tokens": 31766,
+        "compactions": 1,
+        "duration_ms": 162444,
+        "error": null
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 10,
+        "prompt_tokens": 52932,
+        "cached_tokens": 36250,
+        "total_tokens": 53934,
+        "duration_ms": 192872,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "hangman",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 44560,
+        "prompt_tokens": 42815,
+        "cached_tokens": 38933,
+        "compactions": 0,
+        "duration_ms": 144443,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 30774,
+        "cached_tokens": 27485,
+        "total_tokens": 32467,
+        "duration_ms": 138932,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "list-ops",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 42739,
+        "prompt_tokens": 40356,
+        "cached_tokens": 37136,
+        "compactions": 0,
+        "duration_ms": 200037,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 38336,
+        "cached_tokens": 33103,
+        "total_tokens": 39331,
+        "duration_ms": 96200,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "paasio",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 38622,
+        "prompt_tokens": 37181,
+        "cached_tokens": 33952,
+        "compactions": 0,
+        "duration_ms": 165260,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 21411,
+        "cached_tokens": 18685,
+        "total_tokens": 21787,
+        "duration_ms": 81643,
+        "error": "Empty patch: agent produced no code modifications."
+      }
+    },
+    {
+      "exercise_id": "phone-number",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 44856,
+        "prompt_tokens": 43580,
+        "cached_tokens": 38298,
+        "compactions": 1,
+        "duration_ms": 46639,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 50689,
+        "cached_tokens": 42924,
+        "total_tokens": 52165,
+        "duration_ms": 141240,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "pig-latin",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 49946,
+        "prompt_tokens": 47094,
+        "cached_tokens": 38449,
+        "compactions": 1,
+        "duration_ms": 169474,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 42321,
+        "cached_tokens": 36281,
+        "total_tokens": 44576,
+        "duration_ms": 78133,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "poker",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 39582,
+        "prompt_tokens": 37330,
+        "cached_tokens": 29359,
+        "compactions": 1,
+        "duration_ms": 130479,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 9,
+        "prompt_tokens": 51069,
+        "cached_tokens": 44216,
+        "total_tokens": 53748,
+        "duration_ms": 134962,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "pov",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 48846,
+        "prompt_tokens": 46576,
+        "cached_tokens": 35862,
+        "compactions": 2,
+        "duration_ms": 121142,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 58261,
+        "cached_tokens": 49039,
+        "total_tokens": 61735,
+        "duration_ms": 125915,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "proverb",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 20514,
+        "prompt_tokens": 19770,
+        "cached_tokens": 17829,
+        "compactions": 0,
+        "duration_ms": 83145,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 23778,
+        "cached_tokens": 21246,
+        "total_tokens": 24530,
+        "duration_ms": 36402,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_edge_cases.py', 'test_proverb.py']"
+      }
+    },
+    {
+      "exercise_id": "react",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 41097,
+        "prompt_tokens": 38571,
+        "cached_tokens": 32621,
+        "compactions": 1,
+        "duration_ms": 87729,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 9,
+        "prompt_tokens": 31724,
+        "cached_tokens": 27342,
+        "total_tokens": 33037,
+        "duration_ms": 103048,
+        "error": "Patch failed clean git apply: error: patch failed: react.py:1\nerror: react.py: patch does not apply"
+      }
+    },
+    {
+      "exercise_id": "rest-api",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 47745,
+        "prompt_tokens": 43268,
+        "cached_tokens": 33766,
+        "compactions": 2,
+        "duration_ms": 176619,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 55490,
+        "cached_tokens": 44392,
+        "total_tokens": 58077,
+        "duration_ms": 98826,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+      }
+    },
+    {
+      "exercise_id": "robot-name",
+      "domain": "Simulation & Systems",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 7,
+        "total_tokens": 18138,
+        "prompt_tokens": 17386,
+        "cached_tokens": 15983,
+        "compactions": 0,
+        "duration_ms": 214335,
+        "error": null
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 7,
+        "prompt_tokens": 13728,
+        "cached_tokens": 12006,
+        "total_tokens": 14273,
+        "duration_ms": 57280,
+        "error": "Empty patch: agent produced no code modifications."
+      }
+    },
+    {
+      "exercise_id": "scale-generator",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 56099,
+        "prompt_tokens": 52216,
+        "cached_tokens": 39830,
+        "compactions": 2,
+        "duration_ms": 181955,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 67697,
+        "cached_tokens": 57692,
+        "total_tokens": 72253,
+        "duration_ms": 228811,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "sgf-parsing",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 51494,
+        "prompt_tokens": 47628,
+        "cached_tokens": 35353,
+        "compactions": 3,
+        "duration_ms": 169744,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 71406,
+        "cached_tokens": 58012,
+        "total_tokens": 75154,
+        "duration_ms": 114703,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "simple-linked-list",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 10,
+        "total_tokens": 55115,
+        "prompt_tokens": 53987,
+        "cached_tokens": 46108,
+        "compactions": 1,
+        "duration_ms": 47769,
+        "error": null
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 60675,
+        "cached_tokens": 51712,
+        "total_tokens": 61970,
+        "duration_ms": 57505,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "transpose",
+      "domain": "Text & Strings",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 42618,
+        "prompt_tokens": 40292,
+        "cached_tokens": 36423,
+        "compactions": 0,
+        "duration_ms": 93290,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 23451,
+        "cached_tokens": 21110,
+        "total_tokens": 24677,
+        "duration_ms": 65556,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_my_implementation.py', 'test_transpose.py']"
+      }
+    },
+    {
+      "exercise_id": "tree-building",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 9,
+        "total_tokens": 41666,
+        "prompt_tokens": 39811,
+        "cached_tokens": 35970,
+        "compactions": 0,
+        "duration_ms": 107513,
+        "error": null
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 41027,
+        "cached_tokens": 35951,
+        "total_tokens": 43069,
+        "duration_ms": 90033,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "two-bucket",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": true,
+        "status": "succeeded",
+        "turns": 4,
+        "total_tokens": 13796,
+        "prompt_tokens": 12557,
+        "cached_tokens": 10733,
+        "compactions": 0,
+        "duration_ms": 76596,
+        "error": null
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 10,
+        "prompt_tokens": 31796,
+        "cached_tokens": 28718,
+        "total_tokens": 33698,
+        "duration_ms": 53597,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "variable-length-quantity",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 43821,
+        "prompt_tokens": 42370,
+        "cached_tokens": 35824,
+        "compactions": 1,
+        "duration_ms": 88498,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 9,
+        "prompt_tokens": 44271,
+        "cached_tokens": 35057,
+        "total_tokens": 45456,
+        "duration_ms": 39717,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "wordy",
+      "domain": "Parsing & Compilers",
+      "agentrun": {
+        "passed": false,
+        "status": "failed",
+        "turns": 10,
+        "total_tokens": 48074,
+        "prompt_tokens": 44105,
+        "cached_tokens": 35251,
+        "compactions": 2,
+        "duration_ms": 234249,
+        "error": "Coding task did not pass verification within max_turns=10."
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 9,
+        "prompt_tokens": 42439,
+        "cached_tokens": 35204,
+        "total_tokens": 44114,
+        "duration_ms": 55959,
+        "error": "Host-only hidden test suite failed."
+      }
+    },
+    {
+      "exercise_id": "zebra-puzzle",
+      "domain": "Algorithms & Puzzles",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 308286,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "miniswe": {
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 9,
+        "prompt_tokens": 19656,
+        "cached_tokens": 17801,
+        "total_tokens": 20244,
+        "duration_ms": 164598,
+        "error": null
+      }
+    },
+    {
+      "exercise_id": "zipper",
+      "domain": "Data Structures & Graphs",
+      "agentrun": {
+        "passed": false,
+        "status": "error",
+        "turns": 0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "compactions": 0,
+        "duration_ms": 64705,
+        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+      },
+      "miniswe": {
+        "passed": false,
+        "status": "completed",
+        "exit_status": "LimitsExceeded",
+        "steps": 10,
+        "prompt_tokens": 45865,
+        "cached_tokens": 39539,
+        "total_tokens": 47240,
+        "duration_ms": 44062,
+        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_zipper.py']"
+      }
+    }
+  ]
+}

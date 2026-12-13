@@ -1,43 +1,71 @@
 # AgentRun
 
-> Durable, sandboxed background Coding Agent runtime & execution infra (Mini Codex Cloud) — built from scratch without heavy orchestration frameworks (`Python 3.12` + `SQLite WAL` + `FastAPI` + `Docker`).
+> **Lightweight Background Coding Agent Runtime (Mini Codex Cloud)** — productionizing autonomous Coding Agents (like Princeton's `SWE-agent/mini-swe-agent`) with SQLite WAL crash recovery, 6/6 hardened `--network none` Docker sandboxes, anti-tamper hidden-test verification, multi-worker lease fencing, and a built-in Web Control Plane — built from scratch in pure Python (`Python 3.12` + `SQLite WAL` + `FastAPI` + `Docker`, **0 LangGraph / 0 Redis / 0 Celery**).
 
-## Why AgentRun?
+---
 
-Unlike foreground interactive CLI agents, production background Coding Agents must execute untrusted code inside hardened sandboxes, survive abrupt `SIGKILL` crashes without corrupting LLM tool histories, enforce real token/call/time hard budgets, deduplicate concurrent retries, and verify generated patches against hidden tests before delivery.
+## Motivation & Real-World Scenario
 
-**AgentRun** combines a **Claude Code-style Multi-Turn Coding Harness** with a **Production-Grade Durable Infra Runtime**:
-- **Durable Multi-Turn Coding ReAct Engine ([react_runner.py](src/agentrun/react_runner.py), [llm_client.py](src/agentrun/llm_client.py), [compaction.py](src/agentrun/compaction.py))**: OpenAI-compatible multi-turn tool calling (`list_files`, `read_file`, `grep_code`, `edit_file`, `write_file`, `run_pytest`, `finish`), AST pre-commit Python syntax guard, indent-preserving edit fallback, global `[Loop Guard]` steering, prompt-cache-friendly **Context Compaction**, real `usage.total_tokens` persistent hard budgets (`partial/wip.patch` + `HANDOFF.md`), and **dangling `tool_call` self-healing** verified against strict HTTP 400 tool-pairing rules.
-- **Host Anti-Tamper Hidden-Test Verifier ([coding_verifier.py](src/agentrun/coding_verifier.py), [verifier.py](src/agentrun/verifier.py))**: Rejects edits to protected test files (`TEST_TAMPERING_DETECTED`), applies extracted `solution.patch` cleanly via `git apply` onto a fresh repo snapshot, and executes both public and host-only hidden tests inside fresh `:ro` `--network none` Docker containers before atomic publication.
-- **Hardened Docker Sandbox & `SIGKILL` Orphan Reaping ([sandbox.py](src/agentrun/sandbox.py))**: `--network none`, `--read-only` rootfs, `:ro` input mounts, `--cap-drop ALL`, CPU/memory/PIDs/timeout limits, OOM detection, fixed-byte UTF-8 truncation, and label-scoped `docker rm -f` orphan reaping on lease takeover.
-- **SQLite WAL Checkpoints, Multi-Worker Leases & Fencing ([storage.py](src/agentrun/storage.py), [worker.py](src/agentrun/worker.py), [api.py](src/agentrun/api.py))**: `(run_id, step_id, input_hash)` checkpoints, `Idempotency-Key` deduplication, background lease heartbeats, expired-lease takeover, and monotonic `lease_epoch` **Fencing Tokens** preventing split-brain duplicate publishes.
-- **Host-Mediated Read-Only `CodeAtlas` Gateway ([codeatlas_tool.py](src/agentrun/codeatlas_tool.py))**: Optional `codeatlas_search` adapter allowing Coding Agents to query an external CodeAtlas hybrid search service via the host while keeping Docker containers 100% `--network none`.
+Engineering teams increasingly want **unattended background Coding Agents** (the **OpenAI Codex Cloud / GitHub Copilot Coding Agent / Devin** paradigm) that accept batches of CI failure or bug-fix tickets asynchronously, repair code in isolated containers, pass verification tests, and deliver clean patches.
 
-## Verified Benchmark Highlights
+Today's open-source ecosystem is polarized:
+- **Heavy cloud frameworks** (e.g., OpenHands) require multi-GB images and heavy middleware that are painful to deploy on single machines or CI runners.
+- **Minimal research prototypes** (e.g., Princeton/Stanford's official **`SWE-agent/mini-swe-agent`**) are clean (~100 lines of Python), but intentionally omit production runtime guarantees: as our live chaos audit proves, `mini-swe-agent v2.4.6` runs containers with **0/6 hardening controls** (`bridge` network, writable rootfs, no memory/CPU/PID caps), **leaks running `sleep 2h` orphan containers on `SIGKILL`** (`0%` recovery), allows raw Bash to **tamper with `tests/` undetected**, and lacks an HTTP control plane, idempotency, multi-worker leases, or hard token-budget handoffs.
 
-Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM, RTX 4060 8 GiB). Full methodology & raw JSON logs: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**AgentRun** bridges this exact gap: keeping zero external middleware (**SQLite WAL + 197 MB offline Docker image**), it fuses a **structured, AST-guarded multi-turn Coding Harness** with a **production-grade Durable Execution Runtime** and optional host-mediated read-only **`CodeAtlas`** code search.
 
-![AgentRun vs Official Aider Polyglot Head-to-Head](docs/assets/aider_polyglot_head_to_head.png)
+---
 
-- **Head-to-Head vs Official `Aider 0.86.2` on `Aider-AI/polyglot-benchmark` (34 Official Python Exercises, identical `glm-4.5-flash` & `:ro` Docker verifier)**:
-  - **Overall Verified Pass Rate**: **`AgentRun 14/34 (41.18%)`** vs **`Official Aider 5/34 (14.71%)`** (**`2.80×` / +26.47 pp**, sweeping **5/5 domains**; **`14/22 = 63.64%`** excluding 12 free-tier HTTP 429 interrupts).
-  - **Matchup Breakdown**: `4` Double Wins | **`10` AgentRun Exclusive Wins** (`affine-cipher`, `book-store`, `food-chain`, `go-counting`, `grade-school`, `hangman`, `list-ops`, `poker`, `proverb`, `robot-name`) | `1` Aider Exclusive (`simple-linked-list`, hit 429 on AgentRun) | `19` Double Losses.
-  - **Efficiency & Isolation**: Virtually identical total tokens (`846.0k` vs `847.3k`), **`84.62%` audited Prompt Cache hit rate**, faster average latency (`158.1 s` vs `163.2 s`) despite full `--network none` Docker isolation per test run, and **`0` leaked containers**.
-- **30-Task Multi-Domain Coding Benchmark (150 runs, >1.80M real tokens, host-only hidden tests)**:
-  - **Cloud `glm-4.5-air` (4 workers, non-thinking)**: Multi-turn ReAct (`max_turns=10`) achieved **`23/30` (`76.67%`) verified against hidden tests** (**`29/30 = 96.67%`** on public tests, **+70.0 pp** vs `max_turns=3` baseline `2/30 = 6.67%`), with **`92.76%` real cloud Prompt Cache hit rate** (`97.30%` on 3-turn pass), `203.7 s` wall time, and **0 leaked containers**.
-  - **Local 7B `qwen2.5:7b-instruct` (Harness Ablation)**: `limited_3turns` `0/30` -> `Harness v1` `1/30` (`3.33%`) -> **`Harness v2` `3/30` (`10.0%`, 3.0× lift)**; Context Compaction fired **42 times** (**60,250 tokens saved**), **0 HTTP 400 errors**, **0 leaked containers**.
-- **Concurrency Scaling (`1 -> 2 -> 4` workers, 12 tasks/level, 108 containers)**: Throughput scaled **3.23×** (`35.01 -> 63.03 -> 113.11 runs/min`), E2E P95 dropped **63.6%** (`17.35 s -> 6.31 s`), **0 duplicate publications**, **0 leaked containers**.
-- **Large-Scale Stress & `SIGKILL` Chaos ([bench/stress_chaos.py](bench/stress_chaos.py))**:
-  - **100,000-row CSV (`5.22 MB`)**: Verified end-to-end in **2.57 s** (`512m` cap) and **2.63 s** (`128m` cap), `0` leaks.
-  - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: `0` HTTP/SQLite errors, `60/60` succeeded in `22.87 s` (**157.41 runs/min**), `0` duplicate publishes, `0` leaks.
-  - **External `SIGKILL` Chaos (`20` tasks, `6` mid-flight `kill -9` strikes)**: `20/20` byte-exact recovery, orphan containers actively reaped via `agentrun.run_id` labels + monotonic `lease_epoch` fencing, **`0` leaked containers**.
-- **Fault Recovery & Idempotency**: `4/4` real `os._exit(137)` kill points + mid-ReAct crash + triple-crash gauntlet achieved **100% recovery** and **0 dangling tool calls**; `16` concurrent identical submissions created exactly `1` `run_id`.
-- **Test Suite & CI**: `40 / 40` automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+## Head-to-Head Evaluation: AgentRun vs Official `SWE-agent/mini-swe-agent v2.4.6`
+
+Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM). Full methodology, raw JSON logs, and reproduction commands: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+![AgentRun vs Official mini-swe-agent Head-to-Head](docs/assets/agentrun_vs_miniswe_h2h.png)
+
+### Dimension 1 — Same-Species Coding Capability (`Aider-AI/polyglot-benchmark`, 34 Official Python Tasks)
+Controlled apples-to-apples setup: **both** pure-Python native Tool-Calling agents, **both** running inside the exact same `agentrun-sandbox:latest` Docker image, **identical `step_limit=10`**, **identical model (`glm-4.5-flash`, `temperature=0`, non-thinking)**, **identical `:ro` Docker `CodingVerifier`**.
+
+| Metric | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** | Comparison |
+| --- | ---: | ---: | --- |
+| **Verified Pass Rate (All 34 Tasks)** | **`16 / 34` (`47.06%`)** | `9 / 34` (`26.47%`) | **+20.59 pp (`1.78×` Official)** |
+| **Matchup Breakdown** | `5` Double Wins · **`11` Exclusive Wins** | `5` Double Wins · `4` Exclusive Wins | Undefeated across all **5/5 domains** (3 wins, 2 ties) |
+| **Total Tokens Consumed** | **`1,317,310`** | `1,398,513` | **`5.8%` fewer tokens** for `1.78×` higher pass rate |
+| **Audited Prompt Cache Hit Rate** | **`83.84%`** | `83.86%` | Matches linear append-only KV-Cache reuse |
+| **Leaked Containers** | **`0`** | `0` (normal exit) / **`1` on `SIGKILL`** | Label-scoped orphan reaping |
+
+### Dimension 2 — Live Production Infra Chaos Audit (`bench/benchmark_miniswe_infra.py`, 0 API Cost)
+
+| Live Chaos / Security Experiment | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** |
+| --- | --- | --- |
+| **`SIGKILL` (`kill -9`) Mid-Flight Crash Recovery** | **`100%` SQLite WAL resume** + dangling `tool_call` healed | **`0%`** (in-memory linear history lost) |
+| **`SIGKILL` Orphan Container Leak Check** | **`0` leaked** (actively reaped via `agentrun.run_id` labels) | **`1` leaked** (`minisweagent-d2295402` left running `sleep 2h`) |
+| **Default Docker Hardening (`docker inspect`)** | **`6 / 6`** (`--network none`, `--read-only`, `cap-drop ALL`, `512m`, `1 CPU`, `128 PIDs`) | **`0 / 6`** (`bridge`, writable rootfs, no caps/limits) |
+| **Test-Tampering Attack (`tests/test_public.py`)** | **Blocked** (`PROTECTED_TEST_FILE` + `TEST_TAMPERING_DETECTED` + `:ro` hidden tests) | **Bypassed** (raw Bash overwrites `tests/`, `pytest` exits `0`) |
+| **Control Plane, Concurrency & Hard Budget Handoff** | FastAPI `Idempotency-Key` + `lease_epoch` Fencing + `HANDOFF.md` | Not built-in (CLI/library only) |
+
+### Additional Verified Benchmarks
+- **30-Task Multi-Domain Hidden-Test Benchmark (`glm-4.5-air`, 4 workers, `max_turns=10`)**: **`23/30 (76.67%)`** verified on host-only hidden tests (**`29/30 = 96.67%`** public, **+70.0 pp** vs 3-turn baseline `2/30`), **`92.76%` cloud Prompt Cache hit rate**, `203.7 s`, **0 leaks** (local 7B `qwen2.5:7b-instruct` Harness v2 achieved **3.0× lift** + 42 compactions saving `60,250` tokens).
+- **Concurrency & Chaos Stress (`bench/benchmark_m3.py`, `bench/stress_chaos.py`)**:
+  - `1 -> 2 -> 4` workers: **`3.23×` throughput scaling** (`35.01 -> 113.11 runs/min`), E2E P95 `-63.6%`, `0` duplicate publishes.
+  - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: **`157.41 runs/min`**, `0` HTTP/SQLite errors, `0` leaks.
+  - **External `SIGKILL` Storm (`20` tasks, `6` live `kill -9` strikes)**: **`20/20` byte-exact recovery**, **`0` leaked containers**.
+- **Test Suite & CI**: **`41 / 41`** automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+---
+
+## Core Architecture
+
+- **Durable Coding ReAct Engine ([react_runner.py](src/agentrun/react_runner.py), [coding_tools.py](src/agentrun/coding_tools.py), [llm_client.py](src/agentrun/llm_client.py), [compaction.py](src/agentrun/compaction.py))**: Structured tool calling (`list_files`, `read_file`, `grep_code`, `edit_file`, `write_file`, `run_pytest`, `finish`), pre-commit `ast.parse` Python syntax guard, indent-preserving `edit_file`, global `[Loop Guard]`, prefix-preserving Context Compaction, `httpx` timeout/429 backoff retries, persistent real-token budgets (`HANDOFF.md` + `partial/wip.patch`), and dangling `tool_call` self-healing.
+- **Host Anti-Tamper Hidden-Test Verifier ([coding_verifier.py](src/agentrun/coding_verifier.py))**: Blocks protected test-file modifications, verifies clean `git apply` (`new file mode` / `deleted file mode` compliant), and executes public + host-only hidden tests in fresh `:ro` `--network none` containers before atomic publication.
+- **Hardened Sandbox & Multi-Worker Durable Runtime ([sandbox.py](src/agentrun/sandbox.py), [storage.py](src/agentrun/storage.py), [worker.py](src/agentrun/worker.py))**: SQLite WAL `(run_id, step_id, input_hash)` checkpoints, transactional leases with heartbeat & monotonic `lease_epoch` Fencing Tokens, and label-scoped `SIGKILL` orphan container reaping.
+- **Web Control Plane & `CodeAtlas` Gateway ([api.py](src/agentrun/api.py), [dashboard.py](src/agentrun/dashboard.py), [codeatlas_tool.py](src/agentrun/codeatlas_tool.py))**: FastAPI control plane (`POST /coding-runs`, `POST /runs` with `Idempotency-Key`, live dark-theme Web Task Dashboard at `GET /` with highlighted `solution.patch` diff viewer) + host-mediated read-only `codeatlas_search` keeping sandboxes 100% `--network none`.
+
+---
 
 ## Quick Start (WSL2 / Linux + Docker)
 
 ```bash
-# 1. Build the 197 MB hardened sandbox image (with offline pytest)
+# 1. Build the 197 MB hardened sandbox image (includes offline pytest)
 docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
 
 # 2. Install into a Python 3.12 virtualenv
@@ -45,43 +73,23 @@ python3 -m venv ~/.venvs/agentrun
 source ~/.venvs/agentrun/bin/activate
 pip install -e ".[dev]"
 
-# 3. Verify sandbox isolation & run full 40-test suite
+# 3. Verify sandbox isolation & run full 41-test suite
 agentrun sandbox-check
 pytest -v
 
-# 4. Run autonomous multi-turn Coding Agent on sample repo with hidden tests
+# 4. Launch the Mini Codex Cloud Control Plane & Web Dashboard (http://127.0.0.1:8000/)
+agentrun serve --data-dir ~/agentrun-data --host 127.0.0.1 --port 8000
+
+# 5. Run autonomous Coding Agent on sample repo with hidden tests (any OpenAI-compatible LLM)
+export AGENTRUN_LLM_API_KEY="<your-api-key>"
 agentrun solve \
   --data-dir ~/agentrun-data \
   --repo examples/coding_paginator/repo \
   --hidden-tests examples/coding_paginator/hidden_tests \
   --output ~/agentrun-data/coding_out \
-  --llm-base-url http://127.0.0.1:11434/v1 \
-  --llm-model qwen2.5:7b-instruct
+  --llm-base-url https://api.deepseek.com/v1 \
+  --llm-model deepseek-chat
 
-# 5. Run one-click durable pipeline + crash-recovery + multi-worker demo
-bash scripts/demo.sh
-```
-
-### Start Control Plane API + Background Workers
-
-```bash
-# Terminal 1: FastAPI control plane (POST /runs with Idempotency-Key, GET /runs/{id}, artifacts)
-agentrun serve --data-dir ~/agentrun-data --host 127.0.0.1 --port 8000
-
-# Terminal 2..N: Multi-worker lease consumers
-agentrun worker --data-dir ~/agentrun-data --mode replay --plan examples/orders_replay_plan.json
-```
-
-### Real LLM Mode (Ollama / OpenAI-Compatible)
-
-```bash
-export AGENTRUN_LLM_BASE_URL="http://127.0.0.1:11434/v1"
-export AGENTRUN_LLM_MODEL="qwen2.5:7b-instruct"
-export AGENTRUN_LLM_API_KEY="ollama"
-
-agentrun run \
-  --data-dir ~/agentrun-data \
-  --input examples/orders_sample.csv \
-  --output ~/agentrun-data/llm_out \
-  --mode llm
+# 6. Reproduce the 4-dimension Infra Chaos Audit vs Official mini-swe-agent (0 API cost, ~12s)
+python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_infra_chaos_h2h.json
 ```
