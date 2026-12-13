@@ -69,6 +69,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   .diff-del { color: #ff7b72; }
   .diff-hdr { color: #79c0ff; font-weight: 600; }
   .msg { font-size: 12px; margin-top: 8px; font-family: var(--mono); color: var(--amber); }
+  .bench-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  .bench-table th, .bench-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  .bench-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .pass { color: #56d364; font-weight: 600; }
+  .fail { color: #ff7b72; }
   @media (max-width: 960px) { main { grid-template-columns: 1fr; } .detail-grid { grid-template-columns: 1fr 1fr; } }
 </style>
 </head>
@@ -116,24 +121,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
   </section>
 
-  <section class="card" id="detail-panel">
-    <h2>Run Inspector</h2>
-    <div id="detail-empty" style="color:var(--muted);font-size:13px">
-      Select a run on the left to inspect its SQLite WAL lease state, token budget, verified patch diff, and persisted ReAct event timeline.
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div class="card" id="bench-card">
+      <h2>Live H2H Benchmark Progress (Auto-refresh 5s)</h2>
+      <div class="detail-grid" style="margin-bottom:10px">
+        <div class="kpi"><div class="k">AgentRun Pass</div><div class="v" id="b-ar">-</div></div>
+        <div class="kpi"><div class="k">mini-swe-agent</div><div class="v" id="b-ms">-</div></div>
+        <div class="kpi"><div class="k">Prompt Cache</div><div class="v" id="b-cache">-</div></div>
+        <div class="kpi"><div class="k">Last Checkpoint</div><div class="v" id="b-ts" style="font-size:12px">-</div></div>
+      </div>
+      <div style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:8px">
+        <table class="bench-table">
+          <thead><tr><th>Exercise</th><th>Domain</th><th>AgentRun</th><th>mini-swe-agent</th><th>Note</th></tr></thead>
+          <tbody id="b-rows"><tr><td colspan="5" style="color:var(--muted)">Loading benchmark checkpoint...</td></tr></tbody>
+        </table>
+      </div>
     </div>
-    <div id="detail-body" style="display:none">
-      <div class="detail-grid">
-        <div class="kpi"><div class="k">Status</div><div class="v" id="d-status">-</div></div>
-        <div class="kpi"><div class="k">Lease Owner / Epoch</div><div class="v" id="d-lease">-</div></div>
-        <div class="kpi"><div class="k">Calls / Tokens</div><div class="v" id="d-budget">-</div></div>
-        <div class="kpi"><div class="k">Artifacts</div><div class="v" id="d-artifacts">-</div></div>
+
+    <div class="card" id="detail-panel">
+      <h2>Run Inspector</h2>
+      <div id="detail-empty" style="color:var(--muted);font-size:13px">
+        Select a run on the left to inspect its SQLite WAL lease state, token budget, verified patch diff, and persisted ReAct event timeline.
       </div>
-      <div class="tabs">
-        <button class="tab active" onclick="showTab('patch', this)">Patch / Summary</button>
-        <button class="tab" onclick="showTab('events', this)">SQLite Events</button>
-        <button class="tab" onclick="showTab('raw', this)">Run JSON</button>
+      <div id="detail-body" style="display:none">
+        <div class="detail-grid">
+          <div class="kpi"><div class="k">Status</div><div class="v" id="d-status">-</div></div>
+          <div class="kpi"><div class="k">Lease Owner / Epoch</div><div class="v" id="d-lease">-</div></div>
+          <div class="kpi"><div class="k">Calls / Tokens</div><div class="v" id="d-budget">-</div></div>
+          <div class="kpi"><div class="k">Artifacts</div><div class="v" id="d-artifacts">-</div></div>
+        </div>
+        <div class="tabs">
+          <button class="tab active" onclick="showTab('patch', this)">Patch / Summary</button>
+          <button class="tab" onclick="showTab('events', this)">SQLite Events</button>
+          <button class="tab" onclick="showTab('raw', this)">Run JSON</button>
+        </div>
+        <pre id="d-content"></pre>
       </div>
-      <pre id="d-content"></pre>
     </div>
   </section>
 </main>
@@ -271,8 +294,39 @@ async function submitCodingJob() {
   await selectRun(body.run_id);
 }
 
+async function refreshBenchmark() {
+  const r = await fetch('/benchmark-status');
+  const data = await r.json();
+  if (!data.available || !data.report) return;
+  const rep = data.report;
+  const s = rep.summary || {};
+  const n = rep.total_tasks || 0;
+  document.getElementById('b-ar').textContent = `${s.agentrun_passed ?? 0}/${n} (${s.agentrun_pass_rate_pct ?? 0}%)`;
+  const oppPass = s.miniswe_passed ?? s.aider_passed ?? 0;
+  const oppRate = s.miniswe_pass_rate_pct ?? s.aider_pass_rate_pct ?? 0;
+  document.getElementById('b-ms').textContent = `${oppPass}/${n} (${oppRate}%)`;
+  document.getElementById('b-cache').textContent = `${s.agentrun_prompt_cache_hit_pct ?? 0}%`;
+  document.getElementById('b-ts').textContent = (rep.timestamp_utc || '').slice(11, 19) + ' UTC';
+  const tbody = document.getElementById('b-rows');
+  tbody.innerHTML = '';
+  for (const t of (rep.tasks || [])) {
+    const ar = t.agentrun || {};
+    const ms = t.miniswe || t.aider || {};
+    const note = (!ms.passed && ms.error) ? String(ms.error).slice(0, 48) : ((!ar.passed && ar.error) ? String(ar.error).slice(0, 48) : 'clean');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${esc(t.exercise_id)}</td>
+      <td style="color:var(--muted)">${esc(t.domain)}</td>
+      <td class="${ar.passed ? 'pass' : 'fail'}">${ar.passed ? 'PASS' : 'FAIL'} (${ar.turns ?? 0}t)</td>
+      <td class="${ms.passed ? 'pass' : 'fail'}">${ms.passed ? 'PASS' : 'FAIL'} (${ms.steps ?? 0}s)</td>
+      <td style="color:var(--muted)">${esc(note)}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([refreshHealth(), refreshRuns()]);
+  await Promise.all([refreshHealth(), refreshRuns(), refreshBenchmark()]);
 }
 
 refreshAll();

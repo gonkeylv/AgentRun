@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from pathlib import Path
@@ -84,6 +85,23 @@ def create_app(
             "pending_or_active_runs": store.count_pending_or_active_runs(),
             "managed_containers": len(sb.list_managed_containers()),
         }
+
+    @app.get("/benchmark-status")
+    def benchmark_status() -> dict[str, Any]:
+        """Return live checkpoint status of the Head-to-Head benchmark JSON if present."""
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        candidates = [
+            repo_root / "docs" / "benchmarks" / "polyglot_miniswe_h2h_glm45flash.json",
+            repo_root / "docs" / "benchmarks" / "polyglot_h2h_glm45flash.json",
+        ]
+        for fp in candidates:
+            if fp.is_file():
+                try:
+                    data = json.loads(fp.read_text(encoding="utf-8"))
+                    return {"available": True, "source_file": fp.name, "report": data}
+                except json.JSONDecodeError:
+                    return {"available": False, "source_file": fp.name, "report": None}
+        return {"available": False, "source_file": None, "report": None}
 
     @app.post("/runs")
     def submit_run(

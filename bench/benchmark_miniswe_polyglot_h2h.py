@@ -279,7 +279,7 @@ def main() -> int:
         if side_res.get("passed"):
             return False
         err = str(side_res.get("error") or "").lower()
-        if any(tok in err for tok in ("1113", "429", "timed out", "ratelimit")):
+        if any(tok in err for tok in ("1113", "429", "timed out", "ratelimit", "tampering")):
             return True
         if is_miniswe:
             return int(side_res.get("steps") or 0) == 0

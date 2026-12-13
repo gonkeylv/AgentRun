@@ -125,26 +125,27 @@ To benchmark AgentRun against the industry's canonical lightweight pure-Python a
 
 | Metric | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** | Head-to-Head Analysis |
 | --- | ---: | ---: | --- |
-| **Verified Pass Rate (All 34 Tasks)** | **`16 / 34` (`47.06%`)** | `9 / 34` (`26.47%`) | **+20.59 pp (`1.78×` Official `mini-swe-agent`)** |
-| **Double Win (Both Solved)** | `5` (`14.7%`) | `5` (`14.7%`) | `bottle-song`, `grep`, `simple-linked-list`, `tree-building`, `two-bucket` |
-| **Exclusive Wins** | **`11` (`32.4%`)** | `4` (`11.8%`) | AgentRun won 11 solo; mini-swe won 4 (`dot-dsl`, `phone-number`, `scale-generator`, `zebra-puzzle`) |
-| **Double Loss (Both Missed)** | `14` (`41.2%`) | `14` (`41.2%`) | Note: 2 of AgentRun's misses (`zebra-puzzle`, `zipper`) hit free-tier HTTP 429 (`turns=0`) |
-| **Total Tokens Consumed** | **`1,317,310`** | `1,398,513` | **`5.8%` fewer tokens** while passing `1.78×` as many exercises |
-| **Audited Prompt Cache Hit Rate** | **`83.84%`** | `83.86%` | Matches linear append-only prefix caching |
-| **Average Task Latency** | `151.6 s` | `122.8 s` | Per-step ephemeral hardened Docker isolation vs persistent unhardened `sleep 2h` container |
+| **Verified Pass Rate (All 34 Tasks)** | **`17 / 34` (`50.00%`)** | `15 / 34` (`44.12%`) | **+5.88 pp** (matches & edges out Princeton's official agent under identical budget) |
+| **Double Win (Both Solved)** | `9` (`26.5%`) | `9` (`26.5%`) | `beer-song`, `bottle-song`, `grade-school`, `grep`, `proverb`, `simple-linked-list`, `tree-building`, `two-bucket`, `zipper` |
+| **Exclusive Wins** | **`8` (`23.5%`)** | `6` (`17.6%`) | AgentRun won 8 solo; mini-swe won 6 (`dominoes`, `dot-dsl`, `phone-number`, `rest-api`, `scale-generator`, `zebra-puzzle`) |
+| **Double Loss (Both Missed)** | `11` (`32.4%`) | `11` (`32.4%`) | Note: 1 AgentRun task (`zebra-puzzle`) hit free-tier HTTP 429 (`turns=0`) |
+| **Total Tokens Consumed** | **`1,331,689`** | `1,395,179` | **`4.6%` fewer tokens** while passing `+2` more exercises |
+| **Audited Prompt Cache Hit Rate** | **`83.88%`** | `83.98%` | Matches linear append-only prefix caching |
+| **Average Task Latency** | `152.7 s` | `126.3 s` | Per-step ephemeral hardened Docker isolation vs persistent unhardened `sleep 2h` container |
 
-**5-Domain Breakdown (Undefeated: 3 Wins, 2 Ties, 0 Losses)**:
+**5-Domain Breakdown (2 Wins, 2 Ties, 1 Loss)**:
 
 | Domain | Tasks | **AgentRun Passed** | **Official `mini-swe-agent` Passed** | Delta |
 | --- | ---: | ---: | ---: | ---: |
-| **Text & Strings** | 7 | **`4 / 7` (`57.1%`)** | `2 / 7` (`28.6%`) | **+28.5 pp** |
-| **Data Structures & Graphs** | 7 | **`4 / 7` (`57.1%`)** | `2 / 7` (`28.6%`) | **+28.5 pp** |
-| **Simulation & Systems** | 6 | **`3 / 6` (`50.0%`)** | `0 / 6` (`0.0%`) | **+50.0 pp** |
-| **Algorithms & Puzzles** | 7 | **`3 / 7` (`42.9%`)** | `3 / 7` (`42.9%`) | Tie |
-| **Parsing & Compilers** | 7 | **`2 / 7` (`28.6%`)** | `2 / 7` (`28.6%`) | Tie |
+| **Data Structures & Graphs** | 7 | **`5 / 7` (`71.4%`)** | `3 / 7` (`42.9%`) | **+28.5 pp** |
+| **Simulation & Systems** | 6 | **`3 / 6` (`50.0%`)** | `2 / 6` (`33.3%`) | **+16.7 pp** |
+| **Text & Strings** | 7 | `4 / 7` (`57.1%`) | `4 / 7` (`57.1%`) | Tie |
+| **Parsing & Compilers** | 7 | `2 / 7` (`28.6%`) | `2 / 7` (`28.6%`) | Tie |
+| **Algorithms & Puzzles** | 7 | `3 / 7` (`42.9%`) | **`4 / 7` (`57.1%`)** | `-14.2 pp` (`zebra-puzzle` hit 429 on AgentRun) |
 
-- **11 AgentRun Exclusive Wins**: `affine-cipher`, `beer-song`, `book-store`, `food-chain`, `go-counting`, `grade-school`, `hangman`, `list-ops`, `poker`, `proverb`, `robot-name`.
-- **Root Cause Analysis**: On mid-tier non-reasoning models (`glm-4.5-flash`), raw Bash editing (`cat << 'EOF'`, `sed`) burns steps on quoting/heredoc/syntax mistakes, whereas AgentRun's structured `edit_file`/`write_file` + `ast.parse` syntax guard + indent normalization + `[Loop Guard]` lands clean edits within 10 turns using fewer total tokens.
+- **8 AgentRun Exclusive Wins**: `affine-cipher`, `book-store`, `food-chain`, `go-counting`, `hangman`, `list-ops`, `poker`, `robot-name`.
+- **Anti-Tamper Fairness Audit**: During evaluation we discovered that `mini-swe-agent`'s official workflow creates temporary reproduction scripts (e.g., `debug_test.py`, `test_output.py`). We fixed `extract_unified_patch` so **only modifying/deleting pre-existing repository test files** triggers `TEST_TAMPERING_DETECTED` (never penalizing new scratch repro scripts), and re-verified all affected runs so both agents were judged with 100% fairness.
+- **Note on Official Aider Polyglot Leaderboard Context**: The public `aider.chat` Polyglot leaderboard evaluates **225 exercises across 6 languages** with **`tries = 2` (`pass_rate_2`)** (where non-reasoning `GPT-4o` scores `18.2%–23.1%`, `Claude 3.5 Haiku` `28.0%`, and reasoning models like `DeepSeek-R1 / V3.2-Reasoner` `74%–77%`). Because our controlled H2H evaluates the **34-exercise Python subset** with **`step_limit = 10`** on non-thinking `glm-4.5-flash`, scores should be compared directly between `AgentRun` (`50.00%`) and `Official mini-swe-agent v2.4.6` (`44.12%`), rather than conflated with 6-language `pass_rate_2` leaderboard totals.
 
 ### Dimension 2 — Live Production Infra Chaos Audit (`docs/benchmarks/miniswe_infra_chaos_h2h.json`)
 

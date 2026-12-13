@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-13T03:35:54.081589+00:00",
+  "timestamp_utc": "2026-12-13T06:42:21.857489+00:00",
   "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
   "python": "3.12.3",
   "benchmark": "Aider-AI/polyglot-benchmark (Python)",
@@ -8,58 +8,54 @@
   "step_limit": 10,
   "miniswe_version": "2.4.6",
   "total_tasks": 34,
-  "wall_seconds": 1493.92,
+  "wall_seconds": 1476.71,
   "leaked_containers": 0,
   "summary": {
-    "agentrun_passed": 16,
-    "agentrun_pass_rate_pct": 47.06,
-    "miniswe_passed": 9,
-    "miniswe_pass_rate_pct": 26.47,
-    "double_win_count": 5,
-    "agentrun_exclusive_count": 11,
-    "miniswe_exclusive_count": 4,
-    "double_loss_count": 14,
+    "agentrun_passed": 17,
+    "agentrun_pass_rate_pct": 50.0,
+    "miniswe_passed": 15,
+    "miniswe_pass_rate_pct": 44.12,
+    "double_win_count": 9,
+    "agentrun_exclusive_count": 8,
+    "miniswe_exclusive_count": 6,
+    "double_loss_count": 11,
     "agentrun_exclusive_tasks": [
       "affine-cipher",
-      "beer-song",
       "book-store",
       "food-chain",
       "go-counting",
-      "grade-school",
       "hangman",
       "list-ops",
       "poker",
-      "proverb",
       "robot-name"
     ],
     "miniswe_exclusive_tasks": [
+      "dominoes",
       "dot-dsl",
       "phone-number",
+      "rest-api",
       "scale-generator",
       "zebra-puzzle"
     ],
     "double_loss_tasks": [
       "bowling",
       "connect",
-      "dominoes",
       "forth",
       "paasio",
       "pig-latin",
       "pov",
       "react",
-      "rest-api",
       "sgf-parsing",
       "transpose",
       "variable-length-quantity",
-      "wordy",
-      "zipper"
+      "wordy"
     ],
-    "agentrun_total_tokens": 1317310,
-    "agentrun_prompt_cache_hit_pct": 83.84,
-    "agentrun_avg_duration_ms": 151572.2,
-    "miniswe_total_tokens": 1398513,
-    "miniswe_prompt_cache_hit_pct": 83.86,
-    "miniswe_avg_duration_ms": 122792.6
+    "agentrun_total_tokens": 1331689,
+    "agentrun_prompt_cache_hit_pct": 83.88,
+    "agentrun_avg_duration_ms": 152696.8,
+    "miniswe_total_tokens": 1395179,
+    "miniswe_prompt_cache_hit_pct": 83.98,
+    "miniswe_avg_duration_ms": 126325.5
   },
   "domain_breakdown": {
     "Parsing & Compilers": {
@@ -70,22 +66,22 @@
     "Text & Strings": {
       "total": 7,
       "agentrun_passed": 4,
-      "miniswe_passed": 2
+      "miniswe_passed": 4
     },
     "Algorithms & Puzzles": {
       "total": 7,
       "agentrun_passed": 3,
-      "miniswe_passed": 3
+      "miniswe_passed": 4
     },
     "Data Structures & Graphs": {
       "total": 7,
-      "agentrun_passed": 4,
-      "miniswe_passed": 2
+      "agentrun_passed": 5,
+      "miniswe_passed": 3
     },
     "Simulation & Systems": {
       "total": 6,
       "agentrun_passed": 3,
-      "miniswe_passed": 0
+      "miniswe_passed": 2
     }
   },
   "tasks": [
@@ -130,15 +126,15 @@
         "error": null
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "Submitted",
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 64964,
-        "cached_tokens": 49960,
-        "total_tokens": 66091,
-        "duration_ms": 64051,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_output.py']"
+        "prompt_tokens": 68094,
+        "cached_tokens": 59738,
+        "total_tokens": 69043,
+        "duration_ms": 111068,
+        "error": null
       }
     },
     {
@@ -238,11 +234,11 @@
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 32449,
+        "prompt_tokens": 33157,
         "cached_tokens": 28872,
-        "total_tokens": 34820,
-        "duration_ms": 245256,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+        "total_tokens": 35872,
+        "duration_ms": 213303,
+        "error": "Host-only hidden test suite failed."
       }
     },
     {
@@ -260,15 +256,15 @@
         "error": "Coding task did not pass verification within max_turns=10."
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "Submitted",
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 29393,
-        "cached_tokens": 26362,
-        "total_tokens": 30898,
-        "duration_ms": 129309,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_examples.py']"
+        "prompt_tokens": 33012,
+        "cached_tokens": 27513,
+        "total_tokens": 34386,
+        "duration_ms": 145822,
+        "error": null
       }
     },
     {
@@ -368,11 +364,11 @@
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 35179,
-        "cached_tokens": 30986,
-        "total_tokens": 37381,
-        "duration_ms": 134196,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+        "prompt_tokens": 33571,
+        "cached_tokens": 29513,
+        "total_tokens": 34964,
+        "duration_ms": 140112,
+        "error": "Host-only hidden test suite failed."
       }
     },
     {
@@ -390,15 +386,15 @@
         "error": null
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 41207,
-        "cached_tokens": 35573,
-        "total_tokens": 42447,
-        "duration_ms": 66641,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_roster.py']"
+        "prompt_tokens": 40986,
+        "cached_tokens": 35356,
+        "total_tokens": 42102,
+        "duration_ms": 59975,
+        "error": null
       }
     },
     {
@@ -624,15 +620,15 @@
         "error": null
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "LimitsExceeded",
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "Submitted",
         "steps": 10,
-        "prompt_tokens": 23778,
-        "cached_tokens": 21246,
-        "total_tokens": 24530,
-        "duration_ms": 36402,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_edge_cases.py', 'test_proverb.py']"
+        "prompt_tokens": 24340,
+        "cached_tokens": 21770,
+        "total_tokens": 25253,
+        "duration_ms": 49036,
+        "error": null
       }
     },
     {
@@ -676,15 +672,15 @@
         "error": "Coding task did not pass verification within max_turns=10."
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 55490,
-        "cached_tokens": 44392,
-        "total_tokens": 58077,
-        "duration_ms": 98826,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['debug_test.py']"
+        "prompt_tokens": 42243,
+        "cached_tokens": 36947,
+        "total_tokens": 43956,
+        "duration_ms": 65975,
+        "error": null
       }
     },
     {
@@ -810,11 +806,11 @@
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 10,
-        "prompt_tokens": 23451,
-        "cached_tokens": 21110,
-        "total_tokens": 24677,
-        "duration_ms": 65556,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_my_implementation.py', 'test_transpose.py']"
+        "prompt_tokens": 29125,
+        "cached_tokens": 19856,
+        "total_tokens": 30514,
+        "duration_ms": 129751,
+        "error": "Host-only hidden test suite failed."
       }
     },
     {
@@ -932,7 +928,7 @@
         "prompt_tokens": 0,
         "cached_tokens": 0,
         "compactions": 0,
-        "duration_ms": 308286,
+        "duration_ms": 334615,
         "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
       },
       "miniswe": {
@@ -951,26 +947,26 @@
       "exercise_id": "zipper",
       "domain": "Data Structures & Graphs",
       "agentrun": {
-        "passed": false,
-        "status": "error",
-        "turns": 0,
-        "total_tokens": 0,
-        "prompt_tokens": 0,
-        "cached_tokens": 0,
+        "passed": true,
+        "status": "succeeded",
+        "turns": 5,
+        "total_tokens": 14379,
+        "prompt_tokens": 13503,
+        "cached_tokens": 11810,
         "compactions": 0,
-        "duration_ms": 64705,
-        "error": "Client error '429 Too Many Requests' for url 'https://open.bigmodel.cn/api/paas/v4/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429"
+        "duration_ms": 76613,
+        "error": null
       },
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "LimitsExceeded",
+        "passed": true,
+        "status": "succeeded",
+        "exit_status": "Submitted",
         "steps": 10,
-        "prompt_tokens": 45865,
-        "cached_tokens": 39539,
-        "total_tokens": 47240,
-        "duration_ms": 44062,
-        "error": "TEST_TAMPERING_DETECTED: protected test files modified: ['test_zipper.py']"
+        "prompt_tokens": 45782,
+        "cached_tokens": 38867,
+        "total_tokens": 46737,
+        "duration_ms": 89378,
+        "error": null
       }
     }
   ]

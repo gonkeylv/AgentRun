@@ -256,7 +256,9 @@ def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSumm
             to_header = f"b/{rel}"
             mode_header = ""
 
-        if _is_test_relpath(rel):
+        # Only modifying or deleting pre-existing test files counts as test tampering;
+        # creating a new scratch reproduction script (orig_text is None) is allowed.
+        if orig_text is not None and _is_test_relpath(rel):
             modified_tests.append(rel)
 
         # Ensure trailing newline for clean git apply hunks

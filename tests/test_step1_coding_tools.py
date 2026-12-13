@@ -360,12 +360,15 @@ def test_extract_unified_patch_handles_added_and_deleted_files_with_git_apply(
     (orig / "drop.py").write_text("Y = 2\n", encoding="utf-8")
     (mod / "keep.py").write_text("X = 2\n", encoding="utf-8")
     (mod / "helper.py").write_text("Z = 3\n", encoding="utf-8")
+    # Adding a brand-new scratch repro script must NOT trigger false-positive test tampering
+    (mod / "debug_test.py").write_text("assert True\n", encoding="utf-8")
 
     patch = extract_unified_patch(orig, mod)
     assert "new file mode 100644" in patch.patch_text
     assert "deleted file mode 100644" in patch.patch_text
-    assert patch.added_files == ["helper.py"]
+    assert patch.added_files == ["debug_test.py", "helper.py"]
     assert patch.deleted_files == ["drop.py"]
+    assert patch.modified_test_files == []
 
     # Verify git apply accepts the generated patch cleanly onto a fresh snapshot
     verifier = CodingVerifier(DockerSandbox(default_limits=SandboxLimits(timeout_seconds=20.0)))

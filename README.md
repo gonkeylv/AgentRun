@@ -27,10 +27,10 @@ Controlled apples-to-apples setup: **both** pure-Python native Tool-Calling agen
 
 | Metric | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** | Comparison |
 | --- | ---: | ---: | --- |
-| **Verified Pass Rate (All 34 Tasks)** | **`16 / 34` (`47.06%`)** | `9 / 34` (`26.47%`) | **+20.59 pp (`1.78×` Official)** |
-| **Matchup Breakdown** | `5` Double Wins · **`11` Exclusive Wins** | `5` Double Wins · `4` Exclusive Wins | Undefeated across all **5/5 domains** (3 wins, 2 ties) |
-| **Total Tokens Consumed** | **`1,317,310`** | `1,398,513` | **`5.8%` fewer tokens** for `1.78×` higher pass rate |
-| **Audited Prompt Cache Hit Rate** | **`83.84%`** | `83.86%` | Matches linear append-only KV-Cache reuse |
+| **Verified Pass Rate (All 34 Tasks)** | **`17 / 34` (`50.00%`)** | `15 / 34` (`44.12%`) | **+5.88 pp** (matches & edges out Princeton's official agent; `1` AgentRun task `zebra-puzzle` hit free-tier 429) |
+| **Matchup Breakdown** | `9` Double Wins · **`8` Exclusive Wins** | `9` Double Wins · `6` Exclusive Wins | Wins `2` domains (`71.4%` Data Structures, `50.0%` Simulation), ties `2`, trails `1` |
+| **Total Tokens Consumed** | **`1,331,689`** | `1,395,179` | **`4.6%` fewer tokens** while solving `+2` more exercises |
+| **Audited Prompt Cache Hit Rate** | **`83.88%`** | `83.98%` | Matches linear append-only KV-Cache reuse |
 | **Leaked Containers** | **`0`** | `0` (normal exit) / **`1` on `SIGKILL`** | Label-scoped orphan reaping |
 
 ### Dimension 2 — Live Production Infra Chaos Audit (`bench/benchmark_miniswe_infra.py`, 0 API Cost)
