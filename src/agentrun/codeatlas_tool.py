@@ -27,12 +27,12 @@ class CodeAtlasSearchArgs(BaseModel):
         default=None, max_length=300, description="Optional repository path/id."
     )
     top_k: int = Field(
-        default=5, ge=1, le=20, description="Number of ranked code snippets to return."
+        default=6, ge=1, le=20, description="Number of ranked code snippets to return."
     )
 
 
 class CodeAtlasGatewayTool:
-    """Read-only host gateway invoking an external CodeAtlas HTTP service."""
+    """Read-only host gateway invoking an external CodeAtlas v0.21 HTTP service."""
 
     TOOL_NAME = "codeatlas_search"
 
@@ -40,12 +40,14 @@ class CodeAtlasGatewayTool:
         self,
         *,
         base_url: str | None = None,
-        timeout_seconds: float = 10.0,
-        max_output_bytes: int = 8192,
+        default_repository: str | None = None,
+        timeout_seconds: float = 15.0,
+        max_output_bytes: int = 10240,
     ) -> None:
         self.base_url = (
             base_url or os.environ.get("AGENTRUN_CODEATLAS_URL") or "http://127.0.0.1:8000"
         ).rstrip("/")
+        self.default_repository = default_repository
         self.timeout_seconds = timeout_seconds
         self.max_output_bytes = max_output_bytes
 
@@ -55,8 +57,9 @@ class CodeAtlasGatewayTool:
             "function": {
                 "name": self.TOOL_NAME,
                 "description": (
-                    "Read-only hybrid code search via CodeAtlas (host gateway). "
-                    "Returns ranked file paths, line ranges, symbols, and code snippets."
+                    "Read-only hybrid code search via CodeAtlas (Tree-sitter + BM25 + Vector + "
+                    "Call-Graph RRF over host gateway). Prefer this first in large repositories "
+                    "to locate the exact file paths, symbols, and line ranges for a bug."
                 ),
                 "parameters": CodeAtlasSearchArgs.model_json_schema(),
             },
@@ -88,9 +91,11 @@ class CodeAtlasGatewayTool:
                 truncated=trunc,
             )
 
+        effective_repo = self.default_repository or args.repo
         payload: dict[str, Any] = {"query": args.query, "top_k": args.top_k}
-        if args.repo:
-            payload["repo"] = args.repo
+        if effective_repo:
+            payload["repository"] = effective_repo
+            payload["repo"] = effective_repo
 
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
@@ -112,16 +117,18 @@ class CodeAtlasGatewayTool:
         for item in hits[: args.top_k]:
             if not isinstance(item, dict):
                 continue
-            formatted.append(
-                {
-                    "path": item.get("path") or item.get("file_path") or "",
-                    "start_line": item.get("start_line"),
-                    "end_line": item.get("end_line"),
-                    "symbol": item.get("symbol") or item.get("name"),
-                    "score": item.get("score"),
-                    "snippet": str(item.get("snippet") or item.get("content") or "")[:600],
-                }
-            )
+            entry: dict[str, Any] = {
+                "path": item.get("path") or item.get("file_path") or "",
+                "start_line": item.get("start_line"),
+                "end_line": item.get("end_line"),
+                "symbol": item.get("symbol") or item.get("name"),
+                "score": item.get("score"),
+                "snippet": str(item.get("snippet") or item.get("content") or "")[:650],
+            }
+            for rk in ("lexical_rank", "vector_rank", "graph_rank"):
+                if item.get(rk) is not None:
+                    entry[rk] = item[rk]
+            formatted.append(entry)
 
         raw_out = json.dumps({"query": args.query, "hits": formatted}, indent=2, ensure_ascii=False)
         clipped, trunc = truncate_utf8(raw_out, self.max_output_bytes)

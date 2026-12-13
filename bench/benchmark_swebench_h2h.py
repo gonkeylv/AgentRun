@@ -1,13 +1,16 @@
-"""Head-to-Head on REAL SWE-bench_Verified Multi-File Open-Source Repositories.
+"""3-Way A/B/C Controlled Ablation on REAL SWE-bench_Verified Multi-File Open-Source Repos.
 
-Compares `AgentRun` vs Official `SWE-agent/mini-swe-agent v2.4.6` on the curated
-gold_patch-validated subset of official `SWE-bench_Verified` tasks (`django/django`
-and `sympy/sympy` — 51 real thousand-file open-source GitHub issues):
-- Same official `problem_statement` and `base_commit` repository snapshot.
-- Same shared lightweight Docker image (`agentrun-swebench:latest`, 0 heavy per-task images).
-- Same `max_steps` budget and identical OpenAI-compatible LLM (DeepSeek / BigModel / OpenAI).
-- Official SWE-bench evaluation: extract clean source patch -> apply onto fresh `base_commit`
-  + apply official `test_patch` -> run official repo test command inside `--network none` Docker.
+Evaluates three groups on the gold_patch-validated subset of official `SWE-bench_Verified`
+tasks (`django/django` 39 tasks + `sympy/sympy` 12 tasks = 51 thousand-file GitHub issues):
+- Group A (`miniswe`): Official `SWE-agent/mini-swe-agent v2.4.6` (raw Bash inside Docker).
+- Group B (`agentrun`): Standalone `AgentRun` (structured tools + AST guard, no CodeAtlas).
+- Group C (`agentrun_codeatlas`): `AgentRun` + real host-mediated read-only `CodeAtlas v0.21`
+  hybrid code retrieval (Tree-sitter + BM25 + Vector + Call-Graph RRF), keeping Docker
+  strictly `--network none`.
+
+All three groups share the exact same `base_commit`, `problem_statement`, Docker image
+(`agentrun-swebench:latest`), `max_steps`, OpenAI-compatible LLM, and official `test_patch`
+evaluator. Supports per-group independent `--resume` checkpointing.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -25,6 +29,8 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from agentrun.codeatlas_tool import CodeAtlasGatewayTool
 from agentrun.coding_tools import extract_unified_patch
@@ -39,6 +45,86 @@ from bench.validate_swebench_subset import (
     _export_commit,
     _run_test_in_sandbox,
 )
+
+ALL_GROUPS = ("miniswe", "agentrun", "agentrun_codeatlas")
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class _LocalCodeAtlasServer:
+    """Manage a real CodeAtlas v0.21 FastAPI host process for Group C."""
+
+    def __init__(
+        self,
+        *,
+        codeatlas_bin: Path,
+        state_dir: Path,
+        embedding_provider: str = "hashing",
+        ollama_url: str = "http://172.21.32.1:11434",
+    ) -> None:
+        self.codeatlas_bin = codeatlas_bin
+        self.state_dir = state_dir
+        self.embedding_provider = embedding_provider
+        self.ollama_url = ollama_url
+        self.port = _find_free_port()
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._proc: subprocess.Popen[str] | None = None
+
+    def start(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env["CODEATLAS_STATE_DIR"] = str(self.state_dir)
+        env["CODEATLAS_EMBEDDING_PROVIDER"] = self.embedding_provider
+        if self.embedding_provider == "ollama":
+            env["CODEATLAS_EMBEDDING_BASE_URL"] = self.ollama_url
+        self._proc = subprocess.Popen(
+            [
+                str(self.codeatlas_bin),
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(self.port),
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        deadline = time.monotonic() + 25.0
+        while time.monotonic() < deadline:
+            try:
+                r = httpx.get(f"{self.base_url}/health", timeout=2.0)
+                if r.status_code == 200:
+                    return
+            except Exception:
+                pass
+            time.sleep(0.3)
+        raise RuntimeError(f"CodeAtlas server failed to become healthy on {self.base_url}")
+
+    def index_repo(self, repo_path: Path) -> tuple[int, dict[str, Any]]:
+        t0 = time.monotonic()
+        r = httpx.post(
+            f"{self.base_url}/index",
+            json={"repository": str(repo_path.resolve())},
+            timeout=180.0,
+        )
+        r.raise_for_status()
+        return int((time.monotonic() - t0) * 1000), dict(r.json())
+
+    def stop(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5)
+        self._proc = None
 
 
 def _evaluate_swebench_patch(
@@ -91,12 +177,14 @@ def _run_agentrun_swebench(
     model: str,
     max_steps: int,
     disable_thinking: bool,
-    codeatlas_url: str | None,
+    codeatlas_url: str | None = None,
+    codeatlas_index_ms: int = 0,
+    group_tag: str = "ar",
 ) -> dict[str, Any]:
     iid = task["instance_id"]
-    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:36]
-    data_dir = work_dir / "ar_data"
-    out_dir = work_dir / "ar_out"
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:32]
+    data_dir = work_dir / f"{group_tag}_data"
+    out_dir = work_dir / f"{group_tag}_out"
     store = SQLiteStore(data_dir / "agentrun.db")
     limits = SandboxLimits(
         image="agentrun-swebench:latest",
@@ -112,7 +200,14 @@ def _run_agentrun_swebench(
         timeout_seconds=90.0,
         disable_thinking=disable_thinking,
     )
-    gateway = CodeAtlasGatewayTool(base_url=codeatlas_url) if codeatlas_url else None
+    gateway = (
+        CodeAtlasGatewayTool(
+            base_url=codeatlas_url,
+            default_repository=str(base_repo.resolve()),
+        )
+        if codeatlas_url
+        else None
+    )
     runner = CodingReActRunner(
         store=store,
         sandbox=sandbox,
@@ -125,25 +220,36 @@ def _run_agentrun_swebench(
         codeatlas_gateway=gateway,
         run_public_tests_in_verify=False,
     )
-    goal = (
-        f"Resolve this real GitHub issue in `{task['repo']}`:\n\n"
-        f"{full_row['problem_statement']}\n\n"
-        "Use `grep_code` / `list_files` / `read_file` to locate the relevant source files, "
+    nav_hint = (
+        "Start by calling `codeatlas_search` (hybrid BM25 + vector + call-graph search) "
+        "to pinpoint the exact files, symbols, and line numbers related to the issue, then "
+        "inspect with `read_file`, fix with `edit_file`, verify with `run_pytest`, and `finish`."
+        if gateway is not None
+        else "Use `grep_code` / `list_files` / `read_file` to locate the relevant source files, "
         "fix the root cause cleanly with `edit_file`, run targeted existing tests with "
         "`run_pytest`, and call `finish` when done."
+    )
+    goal = (
+        f"Resolve this real GitHub issue in `{task['repo']}`:\n\n"
+        f"{full_row['problem_statement']}\n\n{nav_hint}"
     )
     run_id, _ = runner.submit(
         repo_dir=base_repo,
         goal=goal,
         output_dir=out_dir,
-        request_key=f"swe-ar-{safe_id}",
+        request_key=f"swe-{group_tag}-{safe_id}",
         max_calls=max_steps + 4,
-        max_tokens=180000,
+        max_tokens=200000,
     )
     t0 = time.monotonic()
     try:
         res = runner.execute_run(run_id)
-        # Extract clean patch from AgentRun's published patch OR its final workspace repo
+        codeatlas_calls = sum(
+            1
+            for ev in store.list_events(run_id)
+            if ev.event_type == "coding_tool_result_recorded"
+            and (ev.payload.get("tool_result") or {}).get("tool_name") == "codeatlas_search"
+        )
         patch_file = out_dir / "solution.patch"
         if patch_file.is_file():
             patch_text = patch_file.read_text(encoding="utf-8")
@@ -159,10 +265,10 @@ def _run_agentrun_swebench(
             official_test_patch=full_row["test_patch"],
             test_cmd=task["test_cmd"],
             pythonpath=task["pythonpath"],
-            run_id=f"ev-ar-{safe_id}",
+            run_id=f"ev-{group_tag}-{safe_id}",
             eval_dir=work_dir,
         )
-        return {
+        out = {
             "passed": passed,
             "status": "succeeded" if passed else res.status.value,
             "turns": res.turns,
@@ -173,8 +279,12 @@ def _run_agentrun_swebench(
             "duration_ms": int((time.monotonic() - t0) * 1000),
             "error": None if passed else (eval_err or res.error),
         }
+        if gateway is not None:
+            out["codeatlas_calls"] = codeatlas_calls
+            out["codeatlas_index_ms"] = codeatlas_index_ms
+        return out
     except Exception as exc:
-        return {
+        out = {
             "passed": False,
             "status": "error",
             "turns": 0,
@@ -185,6 +295,10 @@ def _run_agentrun_swebench(
             "duration_ms": int((time.monotonic() - t0) * 1000),
             "error": str(exc),
         }
+        if gateway is not None:
+            out["codeatlas_calls"] = 0
+            out["codeatlas_index_ms"] = codeatlas_index_ms
+        return out
 
 
 def _run_miniswe_swebench(
@@ -202,7 +316,7 @@ def _run_miniswe_swebench(
     disable_thinking: bool,
 ) -> dict[str, Any]:
     iid = task["instance_id"]
-    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:36]
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:32]
     ms_repo = work_dir / "ms_repo"
     if ms_repo.exists():
         shutil.rmtree(ms_repo)
@@ -286,9 +400,54 @@ def _run_miniswe_swebench(
         }
 
 
+def _needs_retry(res: dict[str, Any] | None, *, group: str) -> bool:
+    if res is None:
+        return True
+    if res.get("passed"):
+        return False
+    err = str(res.get("error") or "").lower()
+    if any(tok in err for tok in ("1113", "429", "timed out", "ratelimit")):
+        return True
+    step_key = "steps" if group == "miniswe" else "turns"
+    return int(res.get(step_key) or 0) == 0
+
+
+def _summarize_group(rows: list[dict[str, Any]], group: str) -> dict[str, Any]:
+    present = [r[group] for r in rows if r.get(group)]
+    n = len(present)
+    passed = sum(1 for x in present if x.get("passed"))
+    prompt_t = sum(int(x.get("prompt_tokens") or 0) for x in present)
+    cached_t = sum(int(x.get("cached_tokens") or 0) for x in present)
+    total_t = sum(int(x.get("total_tokens") or 0) for x in present)
+    step_key = "steps" if group == "miniswe" else "turns"
+    passed_steps = [int(x.get(step_key) or 0) for x in present if x.get("passed")]
+    out: dict[str, Any] = {
+        "evaluated": n,
+        "passed": passed,
+        "pass_rate_pct": round((passed / n) * 100.0, 2) if n else 0.0,
+        "avg_steps_all": round(sum(int(x.get(step_key) or 0) for x in present) / n, 2)
+        if n
+        else 0.0,
+        "avg_steps_passed": (
+            round(sum(passed_steps) / len(passed_steps), 2) if passed_steps else 0.0
+        ),
+        "total_tokens": total_t,
+        "prompt_cache_hit_pct": round((cached_t / prompt_t) * 100.0, 2) if prompt_t else 0.0,
+        "avg_duration_ms": (
+            round(sum(int(x.get("duration_ms") or 0) for x in present) / n, 1) if n else 0.0
+        ),
+    }
+    if group == "agentrun_codeatlas":
+        out["total_codeatlas_calls"] = sum(int(x.get("codeatlas_calls") or 0) for x in present)
+        out["avg_codeatlas_index_ms"] = (
+            round(sum(int(x.get("codeatlas_index_ms") or 0) for x in present) / n, 1) if n else 0.0
+        )
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Head-to-Head on curated SWE-bench_Verified pure-Python repos."
+        description="3-Way A/B/C Ablation on curated SWE-bench_Verified pure-Python repos."
     )
     parser.add_argument(
         "--subset-json", default="docs/benchmarks/swebench_verified_subset.json"
@@ -302,9 +461,24 @@ def main() -> int:
         "--miniswe-python",
         default=str(Path.home() / ".venvs" / "miniswe" / "bin" / "python"),
     )
+    parser.add_argument(
+        "--codeatlas-bin",
+        default=str(Path.home() / ".venvs" / "codeatlas" / "bin" / "codeatlas"),
+    )
+    parser.add_argument(
+        "--codeatlas-embedding-provider",
+        default="hashing",
+        choices=["hashing", "ollama"],
+    )
+    parser.add_argument("--ollama-url", default="http://172.21.32.1:11434")
+    parser.add_argument(
+        "--groups",
+        nargs="+",
+        default=list(ALL_GROUPS),
+        choices=list(ALL_GROUPS),
+    )
     parser.add_argument("--llm-base-url", default="https://api.deepseek.com/v1")
     parser.add_argument("--llm-model", default="deepseek-chat")
-    parser.add_argument("--codeatlas-url", default="")
     parser.add_argument("--max-steps", type=int, default=16)
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--pause-seconds", type=float, default=1.0)
@@ -320,11 +494,13 @@ def main() -> int:
     }
     repos_root = Path(args.repos_root).expanduser()
     ms_py = Path(args.miniswe_python).expanduser()
+    ca_bin = Path(args.codeatlas_bin).expanduser()
     helper_script = (Path(__file__).resolve().parent / "_run_miniswe_single.py").resolve()
     out_path = Path(args.output_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    active_groups = tuple(args.groups)
 
-    # Interleave django & sympy tasks so small --limit slices cover BOTH repos
+    # Interleave django & sympy tasks so any --limit slice covers both repos evenly
     by_r: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for t in subset["tasks"]:
         by_r[t["repo"]].append(t)
@@ -347,98 +523,151 @@ def main() -> int:
 
     def _build_report(rows: list[dict[str, Any]], wall_s: float, leaked: int) -> dict[str, Any]:
         rows_s = sorted(rows, key=lambda r: r["instance_id"])
-        n = len(rows_s)
-        ar_p = sum(1 for r in rows_s if r["agentrun"]["passed"])
-        ms_p = sum(1 for r in rows_s if r["miniswe"]["passed"])
-        ar_prompt = sum(r["agentrun"]["prompt_tokens"] for r in rows_s)
-        ar_cached = sum(r["agentrun"]["cached_tokens"] for r in rows_s)
-        ms_prompt = sum(r["miniswe"]["prompt_tokens"] for r in rows_s)
-        ms_cached = sum(r["miniswe"]["cached_tokens"] for r in rows_s)
+        repo_bk: dict[str, dict[str, Any]] = {}
+        for rk in sorted({r["repo"] for r in rows_s}):
+            sub = [r for r in rows_s if r["repo"] == rk]
+            repo_bk[rk] = {
+                "total": len(sub),
+                **{
+                    f"{g}_passed": sum(1 for r in sub if (r.get(g) or {}).get("passed"))
+                    for g in ALL_GROUPS
+                },
+            }
         return {
             "timestamp_utc": datetime.now(UTC).isoformat(),
             "platform": platform.platform(),
             "benchmark": "SWE-bench_Verified (Gold-Patch Validated Pure-Python Subset)",
             "model": args.llm_model,
+            "codeatlas_embedding_provider": args.codeatlas_embedding_provider,
             "max_steps": args.max_steps,
-            "total_tasks": n,
+            "groups": list(active_groups),
+            "total_tasks": len(rows_s),
             "wall_seconds": wall_s,
             "leaked_containers": leaked,
-            "summary": {
-                "agentrun_passed": ar_p,
-                "agentrun_pass_rate_pct": round((ar_p / n) * 100.0, 2) if n else 0.0,
-                "miniswe_passed": ms_p,
-                "miniswe_pass_rate_pct": round((ms_p / n) * 100.0, 2) if n else 0.0,
-                "agentrun_total_tokens": sum(r["agentrun"]["total_tokens"] for r in rows_s),
-                "agentrun_prompt_cache_hit_pct": (
-                    round((ar_cached / ar_prompt) * 100.0, 2) if ar_prompt else 0.0
-                ),
-                "miniswe_total_tokens": sum(r["miniswe"]["total_tokens"] for r in rows_s),
-                "miniswe_prompt_cache_hit_pct": (
-                    round((ms_cached / ms_prompt) * 100.0, 2) if ms_prompt else 0.0
-                ),
-            },
+            "summary": {g: _summarize_group(rows_s, g) for g in ALL_GROUPS},
+            "repo_breakdown": repo_bk,
             "tasks": rows_s,
         }
 
-    with tempfile.TemporaryDirectory(prefix="agentrun-swebench-h2h-") as raw_td:
+    with tempfile.TemporaryDirectory(prefix="agentrun-swebench-abc-") as raw_td:
         base_td = Path(raw_td)
-        for idx, task in enumerate(tasks, start=1):
-            iid = task["instance_id"]
-            if iid in completed_by_id:
-                continue
-            full_row = full_rows[iid]
-            local_git_repo = repos_root / REPO_LOCAL_DIR[task["repo"]]
-            ex_td = base_td / re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:40]
-            base_repo = ex_td / "base_repo"
-            if not _export_commit(local_git_repo, task["base_commit"], base_repo):
-                continue
+        ca_server: _LocalCodeAtlasServer | None = None
+        if "agentrun_codeatlas" in active_groups:
+            ca_server = _LocalCodeAtlasServer(
+                codeatlas_bin=ca_bin,
+                state_dir=base_td / "codeatlas_state",
+                embedding_provider=args.codeatlas_embedding_provider,
+                ollama_url=args.ollama_url,
+            )
+            ca_server.start()
 
-            ar_res = _run_agentrun_swebench(
-                task=task,
-                full_row=full_row,
-                base_repo=base_repo,
-                local_git_repo=local_git_repo,
-                work_dir=ex_td,
-                base_url=args.llm_base_url,
-                model=args.llm_model,
-                max_steps=args.max_steps,
-                disable_thinking=args.disable_thinking,
-                codeatlas_url=args.codeatlas_url or None,
-            )
-            if args.pause_seconds > 0:
-                time.sleep(args.pause_seconds)
-            ms_res = _run_miniswe_swebench(
-                task=task,
-                full_row=full_row,
-                base_repo=base_repo,
-                local_git_repo=local_git_repo,
-                work_dir=ex_td,
-                miniswe_python=ms_py,
-                helper_script=helper_script,
-                base_url=args.llm_base_url,
-                model=args.llm_model,
-                max_steps=args.max_steps,
-                disable_thinking=args.disable_thinking,
-            )
-            completed_by_id[iid] = {
-                "instance_id": iid,
-                "repo": task["repo"],
-                "difficulty": task["difficulty"],
-                "agentrun": ar_res,
-                "miniswe": ms_res,
-            }
-            print(
-                f"[SWE-H2H {idx:02d}/{len(tasks)}] {iid:28s} | "
-                f"AgentRun={'PASS' if ar_res['passed'] else 'FAIL'} ({ar_res['turns']}t) | "
-                f"mini-swe={'PASS' if ms_res['passed'] else 'FAIL'} ({ms_res['steps']}s)",
-                flush=True,
-            )
-            snap = _build_report(
-                list(completed_by_id.values()),
-                wall_s=round(time.monotonic() - t_all, 2),
-                leaked=0,
-            )
-            out_path.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+        try:
+            for idx, task in enumerate(tasks, start=1):
+                iid = task["instance_id"]
+                row = dict(completed_by_id.get(iid) or {})
+                row["instance_id"] = iid
+                row["repo"] = task["repo"]
+                row["difficulty"] = task["difficulty"]
+
+                need_any = any(
+                    _needs_retry(row.get(g), group=g) for g in active_groups
+                )
+                if not need_any:
+                    continue
+
+                full_row = full_rows[iid]
+                local_git_repo = repos_root / REPO_LOCAL_DIR[task["repo"]]
+                ex_td = base_td / re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:40]
+                base_repo = ex_td / "base_repo"
+                if not _export_commit(local_git_repo, task["base_commit"], base_repo):
+                    continue
+
+                if "miniswe" in active_groups and _needs_retry(
+                    row.get("miniswe"), group="miniswe"
+                ):
+                    row["miniswe"] = _run_miniswe_swebench(
+                        task=task,
+                        full_row=full_row,
+                        base_repo=base_repo,
+                        local_git_repo=local_git_repo,
+                        work_dir=ex_td,
+                        miniswe_python=ms_py,
+                        helper_script=helper_script,
+                        base_url=args.llm_base_url,
+                        model=args.llm_model,
+                        max_steps=args.max_steps,
+                        disable_thinking=args.disable_thinking,
+                    )
+                    if args.pause_seconds > 0:
+                        time.sleep(args.pause_seconds)
+
+                if "agentrun" in active_groups and _needs_retry(
+                    row.get("agentrun"), group="agentrun"
+                ):
+                    row["agentrun"] = _run_agentrun_swebench(
+                        task=task,
+                        full_row=full_row,
+                        base_repo=base_repo,
+                        local_git_repo=local_git_repo,
+                        work_dir=ex_td,
+                        base_url=args.llm_base_url,
+                        model=args.llm_model,
+                        max_steps=args.max_steps,
+                        disable_thinking=args.disable_thinking,
+                        codeatlas_url=None,
+                        group_tag="ar",
+                    )
+                    if args.pause_seconds > 0:
+                        time.sleep(args.pause_seconds)
+
+                if "agentrun_codeatlas" in active_groups and _needs_retry(
+                    row.get("agentrun_codeatlas"), group="agentrun_codeatlas"
+                ):
+                    assert ca_server is not None
+                    idx_ms, _ = ca_server.index_repo(base_repo)
+                    row["agentrun_codeatlas"] = _run_agentrun_swebench(
+                        task=task,
+                        full_row=full_row,
+                        base_repo=base_repo,
+                        local_git_repo=local_git_repo,
+                        work_dir=ex_td,
+                        base_url=args.llm_base_url,
+                        model=args.llm_model,
+                        max_steps=args.max_steps,
+                        disable_thinking=args.disable_thinking,
+                        codeatlas_url=ca_server.base_url,
+                        codeatlas_index_ms=idx_ms,
+                        group_tag="ca",
+                    )
+                    if args.pause_seconds > 0:
+                        time.sleep(args.pause_seconds)
+
+                completed_by_id[iid] = row
+                ms_s = (
+                    "PASS" if (row.get("miniswe") or {}).get("passed") else "FAIL"
+                )
+                ar_s = (
+                    "PASS" if (row.get("agentrun") or {}).get("passed") else "FAIL"
+                )
+                ca_s = (
+                    "PASS"
+                    if (row.get("agentrun_codeatlas") or {}).get("passed")
+                    else "FAIL"
+                )
+                print(
+                    f"[SWE-ABC {idx:02d}/{len(tasks)}] {iid:28s} | "
+                    f"mini-swe={ms_s} | AgentRun={ar_s} | AgentRun+CodeAtlas={ca_s}",
+                    flush=True,
+                )
+                snap = _build_report(
+                    list(completed_by_id.values()),
+                    wall_s=round(time.monotonic() - t_all, 2),
+                    leaked=0,
+                )
+                out_path.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+        finally:
+            if ca_server is not None:
+                ca_server.stop()
 
     leaked = len(DockerSandbox().list_managed_containers())
     final = _build_report(
