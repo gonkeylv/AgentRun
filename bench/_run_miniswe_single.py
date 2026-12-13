@@ -41,7 +41,7 @@ def _extract_token_totals(messages: list[dict[str, Any]]) -> tuple[int, int, int
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-repo", required=True)
-    parser.add_argument("--tests-dir", required=True)
+    parser.add_argument("--tests-dir", default="")
     parser.add_argument("--prompt-file", required=True)
     parser.add_argument("--result-json", required=True)
     parser.add_argument("--llm-base-url", required=True)
@@ -57,15 +57,23 @@ def main() -> int:
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 
     prompt_text = Path(args.prompt_file).read_text(encoding="utf-8")
-    task_text = (
-        f"{prompt_text}\n\n"
-        "You are inside `/workspace/work`. To run the official pytest suite against your "
-        "solution, run:\n"
-        "PYTHONPATH=/workspace/work pytest -q --tb=short -o cache_dir=/tmp/.pytest_cache "
-        "/workspace/input\n"
-        "Do NOT modify anything outside `/workspace/work`. Once all tests pass, finish with "
-        "`echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`."
-    )
+    if args.tests_dir:
+        task_text = (
+            f"{prompt_text}\n\n"
+            "You are inside `/workspace/work`. To run the official pytest suite against your "
+            "solution, run:\n"
+            "PYTHONPATH=/workspace/work pytest -q --tb=short -o cache_dir=/tmp/.pytest_cache "
+            "/workspace/input\n"
+            "Do NOT modify anything outside `/workspace/work`. Once all tests pass, finish with "
+            "`echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`."
+        )
+    else:
+        task_text = (
+            f"{prompt_text}\n\n"
+            "You are inside `/workspace/work` (the repository root). Explore the codebase, "
+            "reproduce and fix the issue, run relevant existing tests inside the repository, "
+            "and when finished issue `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`."
+        )
 
     cfg = get_config_from_spec("mini")
     agent_cfg = dict(cfg.get("agent") or {})
@@ -92,14 +100,15 @@ def main() -> int:
     env_cfg.pop("environment_class", None)
     env_cfg["image"] = args.docker_image
     env_cfg["cwd"] = "/workspace/work"
-    env_cfg["timeout"] = 25
-    env_cfg["run_args"] = [
+    env_cfg["timeout"] = 45 if not args.tests_dir else 25
+    run_args = [
         "--rm",
         "-v",
         f"{Path(args.work_repo).resolve()}:/workspace/work",
-        "-v",
-        f"{Path(args.tests_dir).resolve()}:/workspace/input:ro",
     ]
+    if args.tests_dir:
+        run_args.extend(["-v", f"{Path(args.tests_dir).resolve()}:/workspace/input:ro"])
+    env_cfg["run_args"] = run_args
 
     t0 = time.monotonic()
     env = DockerEnvironment(**env_cfg)

@@ -298,25 +298,45 @@ import json, os, subprocess, sys
 
 cfg = json.loads(os.environ["AGENTRUN_PYTEST_ARGS"])
 ext_mode = os.environ.get("AGENTRUN_EXTERNAL_TESTS") == "1"
-cmd = [
-    sys.executable,
-    "-m",
-    "pytest",
-    "-q",
-    "--tb=short",
-    f"--maxfail={cfg['maxfail']}",
-    "-o",
-    "cache_dir=/tmp/.pytest_cache",
-]
-if cfg.get("keyword"):
-    cmd.extend(["-k", cfg["keyword"]])
-if ext_mode:
-    cmd.append("/workspace/input")
-elif cfg.get("target"):
-    cmd.append(cfg["target"])
+target = str(cfg.get("target") or "").strip()
+
+if (not ext_mode) and os.path.isfile("/workspace/work/tests/runtests.py"):
+    # Django native test runner support (e.g. target='tests/admin_views/tests.py' or 'admin_views')
+    mod = target
+    if mod.startswith("tests/"):
+        mod = mod[len("tests/"):]
+    if mod.endswith("/__init__.py"):
+        mod = mod[:-len("/__init__.py")]
+    elif mod.endswith(".py"):
+        mod = mod[:-3]
+    mod = mod.replace("/", ".")
+    cmd = [sys.executable, "tests/runtests.py", "--verbosity", "1", "--parallel", "1"]
+    if mod:
+        cmd.append(mod)
+    if cfg.get("keyword"):
+        cmd.extend(["-k", cfg["keyword"]])
+else:
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "--tb=short",
+        f"--maxfail={cfg['maxfail']}",
+        "-o",
+        "cache_dir=/tmp/.pytest_cache",
+    ]
+    if cfg.get("keyword"):
+        cmd.extend(["-k", cfg["keyword"]])
+    if ext_mode:
+        cmd.append("/workspace/input")
+    elif target:
+        cmd.append(target)
 
 env = dict(os.environ)
 env["PYTHONPATH"] = "/workspace/work:/workspace/work/src"
+env["PYTHONDONTWRITEBYTECODE"] = "1"
+env["HOME"] = "/tmp"
 proc = subprocess.run(cmd, cwd="/workspace/work", env=env)
 raise SystemExit(proc.returncode)
 """

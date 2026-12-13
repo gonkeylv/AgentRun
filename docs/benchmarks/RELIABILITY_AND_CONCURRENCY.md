@@ -188,4 +188,13 @@ python bench/render_miniswe_h2h_chart.py \
 python bench/benchmark_m3.py --tasks 12 --levels 1 2 4 --output-json docs/benchmarks/m3_concurrency_results.json
 python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliability_results.json
 python bench/stress_chaos.py --output-json docs/benchmarks/m4_stress_chaos_results.json
+
+# 5. Build shared pure-Python SWE-bench Verified sandbox & run H2H across 51 gold_patch-validated real repos (Django 39 + SymPy 12)
+docker build -f Dockerfile.swebench -t agentrun-swebench:latest .
+python bench/validate_swebench_subset.py --workers 4 --output-json docs/benchmarks/swebench_verified_subset.json
+export AGENTRUN_LLM_API_KEY="<your-deepseek-or-openai-key>"
+python bench/benchmark_swebench_h2h.py \
+  --llm-base-url https://api.deepseek.com/v1 \
+  --llm-model deepseek-chat --max-steps 16 --limit 30 --resume \
+  --output-json docs/benchmarks/swebench_h2h_deepseek.json
 ```

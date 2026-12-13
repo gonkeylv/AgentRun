@@ -1,0 +1,19 @@
+# Lightweight shared pure-Python SWE-bench Verified sandbox image (~320 MB).
+# Builds directly on local agentrun-sandbox:latest using mainland China mirrors (0 VPN traffic).
+FROM agentrun-sandbox:latest
+
+USER root
+RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true \
+    && apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
+    --trusted-host pypi.tuna.tsinghua.edu.cn \
+    asgiref sqlparse tzdata pytz mpmath \
+    werkzeug jinja2 click itsdangerous blinker \
+    urllib3 charset-normalizer idna certifi \
+    packaging iniconfig pluggy pygments attrs hypothesis \
+    "pytest>=7.4,<9.0"
+
+USER 1000:1000
+WORKDIR /workspace/work
