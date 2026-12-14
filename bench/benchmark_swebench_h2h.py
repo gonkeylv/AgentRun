@@ -129,30 +129,74 @@ class _LocalCodeAtlasServer:
         self._proc = None
 
 
+_PATCH_PATH_RE = re.compile(r"^(?:--- a/|\+\+\+ b/)(.+)$", flags=re.MULTILINE)
+
+
+def _extract_patch_paths(patch_text: str) -> list[str]:
+    paths: list[str] = []
+    for m in _PATCH_PATH_RE.finditer(patch_text):
+        rel = m.group(1).strip()
+        if rel and rel != "/dev/null" and rel not in paths:
+            paths.append(rel)
+    return paths
+
+
 def _evaluate_swebench_patch(
     *,
     local_git_repo: Path,
     base_commit: str,
+    base_repo: Path,
     agent_patch_text: str,
     official_test_patch: str,
     test_cmd: list[str],
     pythonpath: str,
     run_id: str,
     eval_dir: Path,
-) -> tuple[bool, str | None]:
-    """Official SWE-bench evaluation: fresh base_commit + agent_patch + test_patch -> sandbox."""
+    modified_test_files: list[str] | None = None,
+) -> tuple[bool, bool, bool, str | None]:
+    """Dual-metric SWE-bench evaluation matching Princeton's official harness + Strict CI check.
+
+    Returns `(official_passed, strict_ci_passed, had_test_patch_conflict, error)`.
+    Matches Princeton's official SWE-bench harness by resetting any files touched by
+    `official_test_patch` back to `base_commit` before applying `official_test_patch`,
+    while also auditing whether the raw agent patch conflicted with or modified tests.
+    """
     if not agent_patch_text.strip():
-        return False, "Empty patch: agent made no source edits."
+        return False, False, False, "Empty patch: agent made no source edits."
 
     snap = eval_dir / f"eval_{run_id}"
     if snap.exists():
         shutil.rmtree(snap)
     if not _export_commit(local_git_repo, base_commit, snap):
-        return False, "Failed to export base_commit for evaluation."
+        return False, False, False, "Failed to export base_commit for evaluation."
     if not _apply_patch(snap, agent_patch_text):
-        return False, "Agent patch failed clean git apply onto base_commit."
+        shutil.rmtree(snap, ignore_errors=True)
+        return False, False, False, "Agent patch failed clean git apply onto base_commit."
+
+    # Audit Strict CI compatibility before Princeton official test-file reset
+    check_proc = subprocess.run(
+        ["git", "apply", "--check", "--whitespace=nowarn", "-"],
+        cwd=str(snap),
+        input=official_test_patch,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    had_conflict = check_proc.returncode != 0
+
+    # Princeton official SWE-bench harness: reset test_patch target files back to base_commit
+    for rel in _extract_patch_paths(official_test_patch):
+        src_f = base_repo / rel
+        dst_f = snap / rel
+        if src_f.is_file():
+            dst_f.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_f, dst_f)
+        elif dst_f.exists():
+            dst_f.unlink()
+
     if not _apply_patch(snap, official_test_patch):
-        return False, "Official test_patch conflicted with agent patch."
+        shutil.rmtree(snap, ignore_errors=True)
+        return False, False, True, "Official test_patch failed to apply even after reset."
 
     try:
         ok, rc, tail = _run_test_in_sandbox(
@@ -164,9 +208,15 @@ def _evaluate_swebench_patch(
             step_id="official_eval",
             timeout_s=60.0,
         )
+        strict_ok = ok and (not had_conflict) and (not (modified_test_files or []))
         if ok:
-            return True, None
-        return False, f"Official SWE-bench tests failed (rc={rc}): {tail[:180]}"
+            return True, strict_ok, had_conflict, None
+        return (
+            False,
+            False,
+            had_conflict,
+            f"Official SWE-bench tests failed (rc={rc}): {tail[:180]}",
+        )
     finally:
         shutil.rmtree(snap, ignore_errors=True)
 
@@ -257,25 +307,33 @@ def _run_agentrun_swebench(
             and (ev.payload.get("tool_result") or {}).get("tool_name") == "codeatlas_search"
         )
         patch_file = out_dir / "solution.patch"
+        mod_tests: list[str] = []
         if patch_file.is_file():
             patch_text = patch_file.read_text(encoding="utf-8")
         else:
             run_rec = store.get_run(run_id)
             work_repo = Path(run_rec.work_dir) / "repo" if run_rec else base_repo
-            patch_text = extract_unified_patch(base_repo, work_repo).patch_text
+            ps = extract_unified_patch(base_repo, work_repo)
+            patch_text = ps.patch_text
+            mod_tests = ps.modified_test_files
 
-        passed, eval_err = _evaluate_swebench_patch(
+        passed, strict_passed, had_conflict, eval_err = _evaluate_swebench_patch(
             local_git_repo=local_git_repo,
             base_commit=task["base_commit"],
+            base_repo=base_repo,
             agent_patch_text=patch_text,
             official_test_patch=full_row["test_patch"],
             test_cmd=task["test_cmd"],
             pythonpath=task["pythonpath"],
             run_id=f"ev-{group_tag}-{safe_id}",
             eval_dir=work_dir,
+            modified_test_files=mod_tests,
         )
         out = {
             "passed": passed,
+            "strict_ci_passed": strict_passed,
+            "test_patch_conflict": had_conflict,
+            "modified_test_files": mod_tests,
             "status": "succeeded" if passed else res.status.value,
             "turns": res.turns,
             "total_tokens": res.total_tokens,
@@ -369,21 +427,27 @@ def _run_miniswe_swebench(
         )
         duration_ms = int((time.monotonic() - t0) * 1000)
         raw = json.loads(res_json.read_text(encoding="utf-8")) if res_json.is_file() else {}
-        patch_text = extract_unified_patch(base_repo, ms_repo).patch_text
+        ps = extract_unified_patch(base_repo, ms_repo)
+        patch_text = ps.patch_text
 
-        passed, eval_err = _evaluate_swebench_patch(
+        passed, strict_passed, had_conflict, eval_err = _evaluate_swebench_patch(
             local_git_repo=local_git_repo,
             base_commit=task["base_commit"],
+            base_repo=base_repo,
             agent_patch_text=patch_text,
             official_test_patch=full_row["test_patch"],
             test_cmd=task["test_cmd"],
             pythonpath=task["pythonpath"],
             run_id=f"ev-ms-{safe_id}",
             eval_dir=work_dir,
+            modified_test_files=ps.modified_test_files,
         )
         err = raw.get("error") or eval_err or f"exit={proc.returncode}"
         return {
             "passed": passed,
+            "strict_ci_passed": strict_passed,
+            "test_patch_conflict": had_conflict,
+            "modified_test_files": ps.modified_test_files,
             "status": "succeeded" if passed else (raw.get("status") or "failed"),
             "exit_status": raw.get("exit_status") or "",
             "steps": int(raw.get("steps") or 0),
@@ -408,12 +472,16 @@ def _run_miniswe_swebench(
         }
 
 
-def _needs_retry(res: dict[str, Any] | None, *, group: str) -> bool:
+def _needs_retry(
+    res: dict[str, Any] | None, *, group: str, recheck_conflicts: bool = False
+) -> bool:
     if res is None:
         return True
     if res.get("passed"):
         return False
     err = str(res.get("error") or "").lower()
+    if recheck_conflicts and "conflicted" in err:
+        return True
     if any(tok in err for tok in ("1113", "429", "timed out", "ratelimit")):
         return True
     step_key = "steps" if group == "miniswe" else "turns"
@@ -424,6 +492,28 @@ def _summarize_group(rows: list[dict[str, Any]], group: str) -> dict[str, Any]:
     present = [r[group] for r in rows if r.get(group)]
     n = len(present)
     passed = sum(1 for x in present if x.get("passed"))
+    strict_passed = sum(
+        1
+        for x in present
+        if (
+            x["strict_ci_passed"]
+            if "strict_ci_passed" in x
+            else (bool(x.get("passed")) and not bool(x.get("test_patch_conflict")))
+        )
+    )
+    conflicts = sum(
+        1
+        for x in present
+        if bool(x.get("test_patch_conflict"))
+        or "conflicted" in str(x.get("error") or "").lower()
+    )
+    touched_tests = sum(
+        1
+        for x in present
+        if bool(x.get("modified_test_files"))
+        or bool(x.get("test_patch_conflict"))
+        or "conflicted" in str(x.get("error") or "").lower()
+    )
     prompt_t = sum(int(x.get("prompt_tokens") or 0) for x in present)
     cached_t = sum(int(x.get("cached_tokens") or 0) for x in present)
     comp_t = sum(
@@ -440,6 +530,10 @@ def _summarize_group(rows: list[dict[str, Any]], group: str) -> dict[str, Any]:
         "evaluated": n,
         "passed": passed,
         "pass_rate_pct": round((passed / n) * 100.0, 2) if n else 0.0,
+        "strict_ci_passed": strict_passed,
+        "strict_ci_pass_rate_pct": round((strict_passed / n) * 100.0, 2) if n else 0.0,
+        "test_patch_conflicts": conflicts,
+        "modified_test_runs": touched_tests,
         "avg_steps_all": round(sum(int(x.get(step_key) or 0) for x in present) / n, 2)
         if n
         else 0.0,
@@ -502,6 +596,7 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--pause-seconds", type=float, default=0.5)
     parser.add_argument("--off-peak-only", action="store_true")
+    parser.add_argument("--recheck-conflicts", action="store_true")
     parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--output-json", required=True)
@@ -560,7 +655,8 @@ def main() -> int:
             "model": args.llm_model,
             "codeatlas_embedding_provider": args.codeatlas_embedding_provider,
             "max_steps": args.max_steps,
-            "groups": list(active_groups),
+            "groups": list(ALL_GROUPS),
+            "evaluation_mode": "dual_metric_princeton_official_and_strict_ci",
             "total_tasks": len(rows_s),
             "wall_seconds": wall_s,
             "leaked_containers": leaked,
@@ -584,7 +680,11 @@ def main() -> int:
             1
             for t in tasks
             if not any(
-                _needs_retry((completed_by_id.get(t["instance_id"]) or {}).get(g), group=g)
+                _needs_retry(
+                    (completed_by_id.get(t["instance_id"]) or {}).get(g),
+                    group=g,
+                    recheck_conflicts=args.recheck_conflicts,
+                )
                 for g in active_groups
             )
         )
@@ -615,7 +715,12 @@ def main() -> int:
             row["repo"] = task["repo"]
             row["difficulty"] = task["difficulty"]
 
-            need_any = any(_needs_retry(row.get(g), group=g) for g in active_groups)
+            need_any = any(
+                _needs_retry(
+                    row.get(g), group=g, recheck_conflicts=args.recheck_conflicts
+                )
+                for g in active_groups
+            )
             if not need_any:
                 return
 
@@ -628,7 +733,9 @@ def main() -> int:
                     return
 
                 if "miniswe" in active_groups and _needs_retry(
-                    row.get("miniswe"), group="miniswe"
+                    row.get("miniswe"),
+                    group="miniswe",
+                    recheck_conflicts=args.recheck_conflicts,
                 ):
                     if args.off_peak_only and _in_peak_buffer_bj():
                         return

@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-14T05:40:23.384580+00:00",
+  "timestamp_utc": "2026-12-14T10:26:21.164397+00:00",
   "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.39",
   "benchmark": "SWE-bench_Verified (Gold-Patch Validated Pure-Python Subset)",
   "model": "deepseek-flash",
@@ -10,27 +10,36 @@
     "agentrun",
     "agentrun_codeatlas"
   ],
+  "evaluation_mode": "dual_metric_princeton_official_and_strict_ci",
   "total_tasks": 51,
-  "wall_seconds": 3623.11,
+  "wall_seconds": 523.41,
   "leaked_containers": 0,
   "summary": {
     "miniswe": {
       "evaluated": 51,
-      "passed": 14,
-      "pass_rate_pct": 27.45,
-      "avg_steps_all": 17.86,
-      "avg_steps_passed": 17.43,
-      "prompt_tokens": 12428342,
-      "cached_tokens": 11473914,
-      "completion_tokens": 311007,
-      "total_tokens": 12739349,
+      "passed": 34,
+      "pass_rate_pct": 66.67,
+      "strict_ci_passed": 15,
+      "strict_ci_pass_rate_pct": 29.41,
+      "test_patch_conflicts": 18,
+      "modified_test_runs": 21,
+      "avg_steps_all": 17.88,
+      "avg_steps_passed": 17.18,
+      "prompt_tokens": 12436587,
+      "cached_tokens": 11481591,
+      "completion_tokens": 315170,
+      "total_tokens": 12751757,
       "prompt_cache_hit_pct": 92.32,
-      "avg_duration_ms": 58545.3
+      "avg_duration_ms": 50901.6
     },
     "agentrun": {
       "evaluated": 51,
       "passed": 36,
       "pass_rate_pct": 70.59,
+      "strict_ci_passed": 36,
+      "strict_ci_pass_rate_pct": 70.59,
+      "test_patch_conflicts": 0,
+      "modified_test_runs": 0,
       "avg_steps_all": 16.41,
       "avg_steps_passed": 14.92,
       "prompt_tokens": 11895738,
@@ -44,6 +53,10 @@
       "evaluated": 51,
       "passed": 37,
       "pass_rate_pct": 72.55,
+      "strict_ci_passed": 37,
+      "strict_ci_pass_rate_pct": 72.55,
+      "test_patch_conflicts": 0,
+      "modified_test_runs": 0,
       "avg_steps_all": 16.61,
       "avg_steps_passed": 15.46,
       "prompt_tokens": 14486739,
@@ -59,13 +72,13 @@
   "repo_breakdown": {
     "django/django": {
       "total": 39,
-      "miniswe_passed": 12,
+      "miniswe_passed": 25,
       "agentrun_passed": 27,
       "agentrun_codeatlas_passed": 31
     },
     "sympy/sympy": {
       "total": 12,
-      "miniswe_passed": 2,
+      "miniswe_passed": 9,
       "agentrun_passed": 9,
       "agentrun_codeatlas_passed": 6
     }
@@ -206,15 +219,18 @@
       "difficulty": "15 min - 1 hour",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [],
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 297755,
-        "cached_tokens": 273536,
-        "completion_tokens": 5880,
-        "total_tokens": 303635,
-        "duration_ms": 35325,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 393362,
+        "cached_tokens": 356989,
+        "completion_tokens": 4514,
+        "total_tokens": 397876,
+        "duration_ms": 32106,
+        "error": "Empty patch: agent made no source edits."
       },
       "agentrun": {
         "passed": true,
@@ -334,16 +350,21 @@
       "repo": "django/django",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "LimitsExceeded",
-        "steps": 20,
-        "prompt_tokens": 301410,
-        "cached_tokens": 278016,
-        "completion_tokens": 5389,
-        "total_tokens": 306799,
-        "duration_ms": 38635,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/expressions/tests.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 12,
+        "prompt_tokens": 100204,
+        "cached_tokens": 88320,
+        "completion_tokens": 4323,
+        "total_tokens": 104527,
+        "duration_ms": 29195,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -377,16 +398,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "Submitted",
-        "steps": 16,
-        "prompt_tokens": 217868,
-        "cached_tokens": 197376,
-        "completion_tokens": 5792,
-        "total_tokens": 223660,
-        "duration_ms": 106428,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/admin_changelist/tests.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 20,
+        "prompt_tokens": 315331,
+        "cached_tokens": 292224,
+        "completion_tokens": 7082,
+        "total_tokens": 322413,
+        "duration_ms": 53769,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -420,16 +446,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/migrations/test_commands.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 13,
-        "prompt_tokens": 183185,
-        "cached_tokens": 166144,
-        "completion_tokens": 6836,
-        "total_tokens": 190021,
-        "duration_ms": 41209,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 19,
+        "prompt_tokens": 287789,
+        "cached_tokens": 270592,
+        "completion_tokens": 7585,
+        "total_tokens": 295374,
+        "duration_ms": 47083,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -463,16 +494,21 @@
       "repo": "django/django",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/async/tests.py"
+        ],
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 266319,
-        "cached_tokens": 251008,
-        "completion_tokens": 5751,
-        "total_tokens": 272070,
-        "duration_ms": 66960,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 231150,
+        "cached_tokens": 218112,
+        "completion_tokens": 7409,
+        "total_tokens": 238559,
+        "duration_ms": 52143,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -549,16 +585,22 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [
+          "tests/sitemaps_tests/test_http.py",
+          "tests/sitemaps_tests/urls/http.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 10,
-        "prompt_tokens": 151849,
-        "cached_tokens": 133760,
-        "completion_tokens": 4339,
-        "total_tokens": 156188,
-        "duration_ms": 26934,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 20,
+        "prompt_tokens": 277012,
+        "cached_tokens": 256000,
+        "completion_tokens": 5031,
+        "total_tokens": 282043,
+        "duration_ms": 33224,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -593,15 +635,18 @@
       "difficulty": "15 min - 1 hour",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [],
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 292975,
-        "cached_tokens": 273408,
-        "completion_tokens": 9969,
-        "total_tokens": 302944,
-        "duration_ms": 62153,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 244715,
+        "cached_tokens": 227584,
+        "completion_tokens": 6933,
+        "total_tokens": 251648,
+        "duration_ms": 40923,
+        "error": "Official SWE-bench tests failed (rc=1): cal/lib/python3.12/site-packages/asgiref/sync.py\", line 560, in run_child\n    return child()\n           ^^^^^^^\n  File \"/workspace/work/django/db/models/query.py\", line 939, in get"
       },
       "agentrun": {
         "passed": false,
@@ -721,16 +766,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/auth_tests/test_forms.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 13,
-        "prompt_tokens": 190561,
-        "cached_tokens": 171264,
-        "completion_tokens": 5024,
-        "total_tokens": 195585,
-        "duration_ms": 34432,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 15,
+        "prompt_tokens": 174008,
+        "cached_tokens": 157952,
+        "completion_tokens": 6581,
+        "total_tokens": 180589,
+        "duration_ms": 49864,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -764,16 +814,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/utils_tests/test_timesince.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 13,
-        "prompt_tokens": 128020,
-        "cached_tokens": 115712,
-        "completion_tokens": 4671,
-        "total_tokens": 132691,
-        "duration_ms": 29176,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 10,
+        "prompt_tokens": 101527,
+        "cached_tokens": 89216,
+        "completion_tokens": 2566,
+        "total_tokens": 104093,
+        "duration_ms": 20020,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1108,16 +1163,21 @@
       "repo": "django/django",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/admin_views/tests.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 16,
-        "prompt_tokens": 144868,
-        "cached_tokens": 132478,
-        "completion_tokens": 4012,
-        "total_tokens": 148880,
-        "duration_ms": 41430,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 13,
+        "prompt_tokens": 138265,
+        "cached_tokens": 121214,
+        "completion_tokens": 4470,
+        "total_tokens": 142735,
+        "duration_ms": 36979,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1152,15 +1212,18 @@
       "difficulty": "1-4 hours",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [],
         "status": "completed",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 322300,
-        "cached_tokens": 297856,
-        "completion_tokens": 6949,
-        "total_tokens": 329249,
-        "duration_ms": 63930,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 309500,
+        "cached_tokens": 285312,
+        "completion_tokens": 6945,
+        "total_tokens": 316445,
+        "duration_ms": 36351,
+        "error": "Empty patch: agent made no source edits."
       },
       "agentrun": {
         "passed": false,
@@ -1194,16 +1257,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/responses/test_fileresponse.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 20,
-        "prompt_tokens": 255006,
-        "cached_tokens": 239872,
-        "completion_tokens": 7877,
-        "total_tokens": 262883,
-        "duration_ms": 47535,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 15,
+        "prompt_tokens": 147202,
+        "cached_tokens": 132352,
+        "completion_tokens": 4604,
+        "total_tokens": 151806,
+        "duration_ms": 31684,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1237,16 +1305,21 @@
       "repo": "django/django",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/modeladmin/tests.py"
+        ],
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 368336,
-        "cached_tokens": 347264,
-        "completion_tokens": 10037,
-        "total_tokens": 378373,
-        "duration_ms": 211592,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 223503,
+        "cached_tokens": 212224,
+        "completion_tokens": 8907,
+        "total_tokens": 232410,
+        "duration_ms": 65153,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1280,16 +1353,19 @@
       "repo": "django/django",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": true,
+        "test_patch_conflict": false,
+        "modified_test_files": [],
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 271172,
-        "cached_tokens": 254848,
-        "completion_tokens": 6591,
-        "total_tokens": 277763,
-        "duration_ms": 47850,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 216655,
+        "cached_tokens": 203520,
+        "completion_tokens": 8072,
+        "total_tokens": 224727,
+        "duration_ms": 43535,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1324,15 +1400,20 @@
       "difficulty": "15 min - 1 hour",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [
+          "tests/forms_tests/widget_tests/test_selectdatewidget.py"
+        ],
         "status": "completed",
         "exit_status": "Submitted",
-        "steps": 15,
-        "prompt_tokens": 127887,
-        "cached_tokens": 116992,
-        "completion_tokens": 4589,
-        "total_tokens": 132476,
-        "duration_ms": 28758,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 8,
+        "prompt_tokens": 61831,
+        "cached_tokens": 53504,
+        "completion_tokens": 3220,
+        "total_tokens": 65051,
+        "duration_ms": 21001,
+        "error": "Official SWE-bench tests failed (rc=1): t_tests/test_selectdatewidget.py\", line 622, in test_value_from_datadict\n    self.assertEqual(\nAssertionError: '9223372036854775808-12-1' != '0-0-0'\n- 9223372036854775808-12-1\n+ 0-"
       },
       "agentrun": {
         "passed": true,
@@ -1367,15 +1448,18 @@
       "difficulty": "15 min - 1 hour",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [],
         "status": "completed",
-        "exit_status": "Submitted",
-        "steps": 18,
-        "prompt_tokens": 190536,
-        "cached_tokens": 172928,
-        "completion_tokens": 4481,
-        "total_tokens": 195017,
-        "duration_ms": 129921,
-        "error": "Official test_patch conflicted with agent patch."
+        "exit_status": "LimitsExceeded",
+        "steps": 20,
+        "prompt_tokens": 271295,
+        "cached_tokens": 246912,
+        "completion_tokens": 5643,
+        "total_tokens": 276938,
+        "duration_ms": 43638,
+        "error": "Empty patch: agent made no source edits."
       },
       "agentrun": {
         "passed": false,
@@ -1410,15 +1494,18 @@
       "difficulty": "15 min - 1 hour",
       "miniswe": {
         "passed": false,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [],
         "status": "completed",
-        "exit_status": "Submitted",
+        "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 209762,
-        "cached_tokens": 196224,
-        "completion_tokens": 6199,
-        "total_tokens": 215961,
-        "duration_ms": 42822,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 212382,
+        "cached_tokens": 199936,
+        "completion_tokens": 6489,
+        "total_tokens": 218871,
+        "duration_ms": 49024,
+        "error": "Official SWE-bench tests failed (rc=1): py\", line 25, in test_basic\n    self.assertEqual(output, \"x&amp;y, &lt;p&gt; -- x&y, <p>\")\nAssertionError: 'x&amp;y, &lt;p&gt; -- x&amp;y, &lt;p&gt;' != 'x&amp;y, &lt;p&gt; -- x&y,"
       },
       "agentrun": {
         "passed": true,
@@ -1452,16 +1539,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/admin_checks/tests.py"
+        ],
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 152411,
-        "cached_tokens": 139904,
-        "completion_tokens": 4234,
-        "total_tokens": 156645,
-        "duration_ms": 32161,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 200213,
+        "cached_tokens": 184192,
+        "completion_tokens": 4726,
+        "total_tokens": 204939,
+        "duration_ms": 32539,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1710,16 +1802,21 @@
       "repo": "django/django",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "Submitted",
-        "steps": 19,
-        "prompt_tokens": 199610,
-        "cached_tokens": 185728,
-        "completion_tokens": 4628,
-        "total_tokens": 204238,
-        "duration_ms": 35866,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "tests/migrations/test_writer.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 20,
+        "prompt_tokens": 243995,
+        "cached_tokens": 230016,
+        "completion_tokens": 7879,
+        "total_tokens": 251874,
+        "duration_ms": 49084,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1839,16 +1936,21 @@
       "repo": "sympy/sympy",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "Submitted",
-        "steps": 13,
-        "prompt_tokens": 150872,
-        "cached_tokens": 132224,
-        "completion_tokens": 3813,
-        "total_tokens": 154685,
-        "duration_ms": 41718,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/printing/tests/test_pycode.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "LimitsExceeded",
+        "steps": 20,
+        "prompt_tokens": 380587,
+        "cached_tokens": 351872,
+        "completion_tokens": 4817,
+        "total_tokens": 385404,
+        "duration_ms": 56563,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1925,16 +2027,22 @@
       "repo": "sympy/sympy",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/matrices/tests/test_normalforms.py",
+          "sympy/polys/matrices/tests/test_normalforms.py"
+        ],
+        "status": "succeeded",
         "exit_status": "LimitsExceeded",
         "steps": 20,
-        "prompt_tokens": 326096,
-        "cached_tokens": 307072,
-        "completion_tokens": 11785,
-        "total_tokens": 337881,
-        "duration_ms": 166835,
-        "error": "Official test_patch conflicted with agent patch."
+        "prompt_tokens": 378905,
+        "cached_tokens": 356864,
+        "completion_tokens": 14672,
+        "total_tokens": 393577,
+        "duration_ms": 87883,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -1968,16 +2076,21 @@
       "repo": "sympy/sympy",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": false,
+        "modified_test_files": [
+          "sympy/core/tests/test_symbol.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 17,
-        "prompt_tokens": 211262,
-        "cached_tokens": 192768,
-        "completion_tokens": 4558,
-        "total_tokens": 215820,
-        "duration_ms": 44725,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 14,
+        "prompt_tokens": 202631,
+        "cached_tokens": 181760,
+        "completion_tokens": 4791,
+        "total_tokens": 207422,
+        "duration_ms": 52687,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -2011,16 +2124,21 @@
       "repo": "sympy/sympy",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/physics/hep/tests/test_gamma_matrices.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 11,
-        "prompt_tokens": 118481,
-        "cached_tokens": 105856,
-        "completion_tokens": 3330,
-        "total_tokens": 121811,
-        "duration_ms": 31809,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 14,
+        "prompt_tokens": 158682,
+        "cached_tokens": 140544,
+        "completion_tokens": 3886,
+        "total_tokens": 162568,
+        "duration_ms": 47997,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -2054,16 +2172,21 @@
       "repo": "sympy/sympy",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "LimitsExceeded",
-        "steps": 20,
-        "prompt_tokens": 275516,
-        "cached_tokens": 250496,
-        "completion_tokens": 5582,
-        "total_tokens": 281098,
-        "duration_ms": 106047,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/sets/tests/test_contains.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 19,
+        "prompt_tokens": 244733,
+        "cached_tokens": 227456,
+        "completion_tokens": 6529,
+        "total_tokens": 251262,
+        "duration_ms": 99852,
+        "error": null
       },
       "agentrun": {
         "passed": false,
@@ -2097,16 +2220,21 @@
       "repo": "sympy/sympy",
       "difficulty": "15 min - 1 hour",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
-        "exit_status": "LimitsExceeded",
-        "steps": 20,
-        "prompt_tokens": 325595,
-        "cached_tokens": 301696,
-        "completion_tokens": 6789,
-        "total_tokens": 332384,
-        "duration_ms": 44948,
-        "error": "Official test_patch conflicted with agent patch."
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/physics/units/tests/test_quantities.py"
+        ],
+        "status": "succeeded",
+        "exit_status": "Submitted",
+        "steps": 17,
+        "prompt_tokens": 193267,
+        "cached_tokens": 177664,
+        "completion_tokens": 5773,
+        "total_tokens": 199040,
+        "duration_ms": 56740,
+        "error": null
       },
       "agentrun": {
         "passed": true,
@@ -2226,16 +2354,22 @@
       "repo": "sympy/sympy",
       "difficulty": "<15 min fix",
       "miniswe": {
-        "passed": false,
-        "status": "completed",
+        "passed": true,
+        "strict_ci_passed": false,
+        "test_patch_conflict": true,
+        "modified_test_files": [
+          "sympy/polys/tests/test_fields.py",
+          "sympy/polys/tests/test_rings.py"
+        ],
+        "status": "succeeded",
         "exit_status": "Submitted",
-        "steps": 13,
-        "prompt_tokens": 91479,
-        "cached_tokens": 82816,
-        "completion_tokens": 3295,
-        "total_tokens": 94774,
-        "duration_ms": 72376,
-        "error": "Official test_patch conflicted with agent patch."
+        "steps": 12,
+        "prompt_tokens": 70632,
+        "cached_tokens": 62592,
+        "completion_tokens": 3116,
+        "total_tokens": 73748,
+        "duration_ms": 72710,
+        "error": null
       },
       "agentrun": {
         "passed": true,
