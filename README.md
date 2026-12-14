@@ -1,114 +1,206 @@
+<div align="center">
+
 # AgentRun
 
-> **Lightweight Background Coding Agent Runtime (Mini Codex Cloud)** — productionizing autonomous Coding Agents (like Princeton's `SWE-agent/mini-swe-agent`) with SQLite WAL crash recovery, 6/6 hardened `--network none` Docker sandboxes, anti-tamper hidden-test verification, multi-worker lease fencing, and a built-in Web Control Plane — built from scratch in pure Python (`Python 3.12` + `SQLite WAL` + `FastAPI` + `Docker`, **0 LangGraph / 0 Redis / 0 Celery**).
+**轻量级后台 Coding Agent 执行运行时与无网容器沙箱底座（Mini Codex Cloud）**
+
+*将极简自治 Coding Agent（如普林斯顿 `SWE-agent/mini-swe-agent`）升级为可断点恢复、防脑裂并发、6/6 容器加固、反作弊验收与混合图检索联动的生产级后台运行时*
+
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Zero Middleware](https://img.shields.io/badge/Zero%20Middleware-SQLite%20WAL%20%2B%20Docker-2ea8ff)](#核心架构四层工程拆解)
+[![SWE-bench Verified](https://img.shields.io/badge/SWE--bench%20Verified%20(51)-72.55%25%20%7C%20Django%2079.5%25-2ea043)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
+[![Prompt Cache](https://img.shields.io/badge/Prompt%20Cache%20Hit-94.5%25-d29922)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
+[![Tests](https://img.shields.io/badge/Tests-42%2F42%20Passing-2ea043)](.github/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-8b949e)](LICENSE)
+
+[核心动机](#项目动机为什么做-agentrun) · [全景架构](#全景架构图) · [四层设计](#核心架构四层工程拆解) · [SWE-bench 51 题消融](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融) · [对比 mini-swe-agent](#2-同源对决polyglot-34-题--4-维生产-infra-混沌审计) · [快速上手](#快速上手quick-start)
+
+</div>
 
 ---
 
-## Motivation & Real-World Scenario
+## 项目动机：为什么做 AgentRun？
 
-Engineering teams increasingly want **unattended background Coding Agents** (the **OpenAI Codex Cloud / GitHub Copilot Coding Agent / Devin** paradigm) that accept batches of CI failure or bug-fix tickets asynchronously, repair code in isolated containers, pass verification tests, and deliver clean patches.
+随着 **OpenAI Codex Cloud / GitHub Copilot Coding Agent / Devin** 等**后台无人值守 Coding Agent** 成为工程团队异步修复 Issue 与 CI 失败的主流范式，当前开源生态却呈现明显的两极分化：
 
-Today's open-source ecosystem is polarized:
-- **Heavy cloud frameworks** (e.g., OpenHands) require multi-GB images and heavy middleware that are painful to deploy on single machines or CI runners.
-- **Minimal research prototypes** (e.g., Princeton/Stanford's official **`SWE-agent/mini-swe-agent`**) are clean (~100 lines of Python), but intentionally omit production runtime guarantees: as our live chaos audit proves, `mini-swe-agent v2.4.6` runs containers with **0/6 hardening controls** (`bridge` network, writable rootfs, no memory/CPU/PID caps), **leaks running `sleep 2h` orphan containers on `SIGKILL`** (`0%` recovery), allows raw Bash to **tamper with `tests/` undetected**, and lacks an HTTP control plane, idempotency, multi-worker leases, or hard token-budget handoffs.
+- **重型云端框架（如 OpenHands）**：镜像动辄数 GB、依赖复杂中间件编排，难以在单机或轻量化 CI Runner 上秒级部署与排查；
+- **极简研究原型（如普林斯顿/斯坦福官方 `SWE-agent/mini-swe-agent`）**：核心虽足够简洁，但刻意省略了生产运行时保障——经本仓库实时混沌审计实测，`mini-swe-agent v2.4.6` 默认容器仅有 **`0/6` 安全加固**（`bridge` 联网、可写根文件系统、无 CPU/内存/PID 上限），遭遇外部 `SIGKILL` 强杀时 **`0%` 断点恢复且直接泄漏 `sleep 2h` 孤儿容器**，原始 Bash 可直接**篡改 `tests/` 绕过测试**，且缺乏 HTTP 控制面、多 Worker 并发防脑裂与硬预算止损交接。
 
-**AgentRun** bridges this exact gap: keeping zero external middleware (**SQLite WAL + 197 MB offline Docker image**), it fuses a **structured, AST-guarded multi-turn Coding Harness** with a **production-grade Durable Execution Runtime** and optional host-mediated read-only **`CodeAtlas`** code search.
+**AgentRun** 精准切入这一空白：**纯 Python 3.12 + SQLite WAL + FastAPI + Docker 从零手写（0 LangGraph / 0 Redis / 0 Celery）**，将 **面向大模型的 Coding Harness** 与 **面向生产的 Durable Execution Infra** 融为一体，并通过宿主机只读代理无缝联动自研混合代码检索系统 **`CodeAtlas v0.21`**，在保持容器 **`--network none` 零网络权限**的同时攻克数千文件级开源仓库修 Bug 任务。
 
 ---
 
-## Flagship Evaluation: 51-Task Real `SWE-bench_Verified` 3-Way A/B/C Controlled Ablation
+## 全景架构图
 
-Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM). All **51 real multi-file open-source GitHub issues** (`django/django` 39 issues, ~2,357 files + `sympy/sympy` 12 issues, ~1,800 files) are validated against official `SWE-bench_Verified` `gold_patch` + `test_patch` inside the shared `--network none` `agentrun-swebench:latest` sandbox (`docs/benchmarks/swebench_verified_subset.json`). Full raw logs & methodology: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+```mermaid
+flowchart TB
+    User["用户 / CI / Web 控制台 (GET /)"] -->|"POST /coding-runs (Idempotency-Key)"| API["FastAPI 控制面 & 暗黑实时看板"]
+    API -->|"BEGIN IMMEDIATE + UNIQUE(request_key)"| DB[("SQLite WAL 状态机\nruns / steps / events / budgets / lease_epoch")]
+
+    DB -->|"事务抢租约 + 心跳续期 + Fencing Token"| Worker["多进程 Worker 池 (1 ~ 8 OS Workers)"]
+
+    subgraph Harness["Coding ReAct Harness (前缀不可变 · 94.5% KV-Cache)"]
+        direction LR
+        Heal["SQLite WAL 重放\n& 断头 tool_call 自愈"] --> LLM["DeepSeek / OpenAI 兼容客户端\n(reasoning_content 持久化 + 退避重试)"]
+        LLM --> Guard["结构化工具注册表\nAST 语法守卫 · 缩进归一化 edit · Loop Guard"]
+    end
+
+    Worker --> Harness
+
+    Guard -->|"宿主机只读转发 (0 容器网络权限)"| RAG["CodeAtlas v0.21 检索网关\nTree-sitter + BM25 + Vector + Call-Graph"]
+    Guard -->|"代码修改 + 定向测试"| Sandbox["6/6 加固 Docker 沙箱 (92~197 MB)\n--network none · --read-only · cap-drop ALL\nCPU / Memory / PIDs / 超时强杀 · run_id 标签"]
+
+    Harness -->|"调用 finish"| Verifier["宿主机反作弊验收器 (CodingVerifier)\ngit apply 校验 · 防改既有测试 · :ro 隐藏测试集"]
+    Verifier -->|"通过 + lease_epoch 围栏复核"| Publish["原子目录发布 (tmp -> os.replace)\nsolution.patch / verification.json / summary.md"]
+    Harness -->|"触发 max_calls / max_tokens / deadline"| Handoff["硬预算止损交接\npartial/wip.patch + HANDOFF.md"]
+```
+
+> 详细状态机流转、断电恢复时序图与安全边界表见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+---
+
+## 核心架构：四层工程拆解
+
+### 【第 1 层：Coding Agent Harness 与防错控场层】
+- **结构化工具集与预提交安全守卫**（[coding_tools.py](src/agentrun/coding_tools.py)）：内置 `list_files`、`read_file`、`grep_code(subdir=...)`、`edit_file`、`write_file`、`run_pytest`（自动兼容 `pytest` 与 Django 原生 `tests/runtests.py`）、`finish`；写入前强制执行 Python **`ast.parse` 语法守卫**（改出语法错当场原子拒写）、支持缩进归一化模糊匹配编辑与自动剥离行号前缀。
+- **前缀不可变 KV-Cache 优化与上下文压缩**（[compaction.py](src/agentrun/compaction.py)）：严守 `system + initial user goal` 前缀不可变与严格追加原则，仅在超阈值时折叠中段轮次且不切断 `tool_call/tool_result` 配对；在 DeepSeek-V4.1-Flash 153 次大仓库实测中斩获 **`94.24% ~ 94.48%`** 真实 Prompt Cache 命中率。
+- **思考链多轮兼容与断头调用自愈**（[llm_client.py](src/agentrun/llm_client.py)、[react_runner.py](src/agentrun/react_runner.py)）：原生支持 DeepSeek-V4.1 思考模式（Interleaved Thinking）`reasoning_content` 持久化与断电重放；全局 `[Loop Guard]` 拦截重复只读空转；工具层严格遵循 Never-Throw 语义报错，跨进程崩溃后自动合成 `INTERRUPTED_TOOL_CALL` 闭合悬空调用，彻底杜绝大模型 API 400 校验死锁。
+
+### 【第 2 层：持久化执行运行时与并发一致性层】
+- **SQLite WAL 逐轮存档与 `SIGKILL` 断点恢复**（[storage.py](src/agentrun/storage.py)）：零外部数据库依赖，以 SQLite WAL 模式持久化每轮事件流、`(run_id, step_id, input_hash)` 检查点与真实 Token 消耗；遭遇外部 `kill -9` 强杀后自动跳过已完成步骤并字节级恢复。
+- **多 Worker 事务租约与 `lease_epoch` 围栏令牌**（[worker.py](src/agentrun/worker.py)）：基于 `BEGIN IMMEDIATE` 原子抢单、后台心跳自动续期、租约过期自动接管；每次接管单调递增 `lease_epoch`（Fencing Token），提交步骤与最终发布前强制核验版本号，彻底防止卡顿旧 Worker 醒来造成脑裂脏写或重复发布。
+- **硬预算止损与无损交接**：`max_calls`、`max_tokens`、`deadline_seconds` 持久化落库且跨重启生效；超限时自动导出 `partial/wip.patch` 与 `HANDOFF.md` 交接报告，杜绝无人值守 Agent 失控烧费。
+
+### 【第 3 层：6/6 加固无网沙箱与反作弊验收层】
+- **92~197 MB 轻量共享 Python Docker 沙箱**（[sandbox.py](src/agentrun/sandbox.py)、[Dockerfile.sandbox](Dockerfile.sandbox)、[Dockerfile.swebench](Dockerfile.swebench)）：摒弃官方 SWE-bench 每题 2.5 GB 重型镜像，通过目录按需挂载复用精简镜像；默认开启 **6/6 加固项**（`--network none`、`--read-only`、`--cap-drop ALL`、`--memory`、`--cpus`、`--pids-limit`），支持非 root 隔离、超时强杀与 OOM 识别。
+- **标签级孤儿容器收割**：容器统一打标 `agentrun.managed=true` 与 `agentrun.run_id`，Worker 崩溃接管或退出时自动清理残留容器，压测全链路 **`0` 容器泄漏**。
+- **双层反作弊独立验收**（[coding_verifier.py](src/agentrun/coding_verifier.py)）：工具层拦截篡改既有测试（`PROTECTED_TEST_FILE`），验收层在干净原仓库快照上 `git apply` 补丁（自动跳过二进制文件与保留软链接），并以 `:ro` 只读挂载隐藏测试集在全新 `--network none` 容器中复验，彻底杜绝硬编码作弊或删断言骗测。
+
+### 【第 4 层：Web 控制面与 `CodeAtlas v0.21` 混合检索网关】
+- **FastAPI 幂等控制面与实时 Web 看板**（[api.py](src/agentrun/api.py)、[dashboard.py](src/agentrun/dashboard.py)）：提供 `POST /coding-runs`、`POST /runs`（`Idempotency-Key` 并发幂等防重）、`GET /` 内置暗黑风实时看板与高亮 `solution.patch` Diff 查看器。
+- **宿主机受控只读 `CodeAtlas` 网关**（[codeatlas_tool.py](src/agentrun/codeatlas_tool.py)）：容器内维持 100% `--network none`，由宿主机代理转发 `codeatlas_search` 至自研 `CodeAtlas v0.21` 服务（Tree-sitter + BM25 + Vector + Call-Graph RRF），绑定单仓库白名单与只读接口，兼顾跨千文件定位精度与零网络越权风险。
+
+---
+
+## 工业级基准评测对决（Evaluation & Benchmarks）
+
+所有实测数据均在本地 WSL2 Ubuntu 24.04 + 原生 Docker Engine `29.10.2`（i7-13700H / 15.8 GB RAM）实跑落盘，原始 JSON 日志与一键复现命令完整收录于 [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md)。
+
+### 1. 主评测：真实 51 题 `SWE-bench_Verified` 三组 A/B/C 严格消融
+
+从普林斯顿官方 `SWE-bench_Verified`（500 题金标集）筛选并经 `gold_patch` 双向验证（仅 `test_patch` 必挂、`gold_patch + test_patch` 必过）的 **51 道真实千文件级开源仓库 Issue**（`django/django` 39 题约 2,357 文件 + `sympy/sympy` 12 题约 1,800 文件），统一模型 **`deepseek-flash`（DeepSeek-V4.1-Flash）**、统一 **`max_steps=20`**、统一共享无网容器 `agentrun-swebench:latest` 与官方 `test_patch` 评测，共执行 **153 次完整容器运行**（原始日志：[swebench_abc_deepseek_flash.json](docs/benchmarks/swebench_abc_deepseek_flash.json)）：
 
 ![SWE-bench Verified 51-Task 3-Way A/B/C Ablation](docs/assets/swebench_abc_ablation.png)
 
-Controlled 3-way protocol (`docs/benchmarks/swebench_abc_deepseek_flash.json`, **153 total runs**, identical `base_commit`, `problem_statement`, Docker image, `max_steps=20`, **`deepseek-flash` / DeepSeek-V4.1-Flash**, and official `test_patch` evaluator):
+| 对比组（统一 DeepSeek-V4.1-Flash · `max_steps=20`） | **总通过率 (51 题)** | **`django/django` (39 题)** | **`sympy/sympy` (12 题)** | **最难档 (`1–4h`, n=4)** | **测试补丁冲突** | **通过题平均步数** | **Prompt Cache 命中率** | **容器泄漏** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A：官方 `mini-swe-agent v2.4.6`** | `14 / 51` (`27.45%`) | `12 / 39` (`30.8%`) | `2 / 12` (`16.7%`) | `0 / 4` (`0%`) | `26 / 51` | `17.43` 步 | `92.32%` | `0`（`SIGKILL` 漏 `1`） |
+| **B：独立 `AgentRun`（无 CodeAtlas）** | **`36 / 51` (`70.59%`)** | `27 / 39` (`69.2%`) | **`9 / 12` (`75.0%`)** | `0 / 4` (`0%`) | **`0 / 51`** | **`14.92` 步** | `94.24%` | **`0`** |
+| **C：`AgentRun + CodeAtlas v0.21`** | **`37 / 51` (`72.55%`)** | **`31 / 39` (`79.5%`)** | `6 / 12` (`50.0%`) | **`1 / 4` (`25%`)** | **`0 / 51`** | `15.46` 步 | **`94.48%`** | **`0`** |
 
-| Evaluation Group | **Overall (51 Issues)** | **Django (39 Issues, 2.3k Files)** | **SymPy (12 Issues)** | **Hard Tier (`1–4h`, n=4)** | **Test-Patch Conflicts** | **Avg Steps (Passed)** | **Prompt Cache Hit** | **Leaked Containers** |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **A: Official `mini-swe-agent v2.4.6`** | `14 / 51` (`27.45%`) | `12 / 39` (`30.8%`) | `2 / 12` (`16.7%`) | `0 / 4` (`0%`) | `26 / 51` | `17.43` | `92.32%` | `0` (`1` on `SIGKILL`) |
-| **B: `AgentRun` (Standalone)** | **`36 / 51` (`70.59%`)** | `27 / 39` (`69.2%`) | **`9 / 12` (`75.0%`)** | `0 / 4` (`0%`) | **`0 / 51`** | **`14.92`** | `94.24%` | **`0`** |
-| **C: `AgentRun + CodeAtlas v0.21`** | **`37 / 51` (`72.55%`)** | **`31 / 39` (`79.5%`)** | `6 / 12` (`50.0%`) | **`1 / 4` (`25%`)** | **`0 / 51`** | `15.46` | **`94.48%`** | **`0`** |
-
-**Key Empirical Takeaways**:
-1. **Production Infra Guardrails Directly Boost Real SWE-bench Accuracy (`+43.14 pp`)**: Forensic failure attribution revealed that **`26 / 51` (`51%`)** of official `mini-swe-agent` runs failed because raw Bash modified pre-existing `tests/` files and collided with the official held-out `test_patch` (`git apply` conflict). `AgentRun`'s host-side anti-tamper guard (`protect_tests=True`) eliminated test collisions completely (**`0 / 51`**) while reducing passed-task steps (`17.43 -> 14.92`) and maintaining **`94.24%`–`94.48%`** DeepSeek KV-Cache hit rates.
-2. **Real `CodeAtlas v0.21` Hybrid Retrieval Shines on Layered Enterprise Codebases (`+10.3 pp` on Django)**: Running a real host-mediated `CodeAtlas v0.21` server (`86` live read-only searches, `0` container network permissions added) lifted `django/django` resolution from **`69.2%` (`27/39`) to `79.5%` (`31/39`)**, rescuing **6 Django issues** standalone `AgentRun` missed (`4` exclusive wins: `django-16032`, `16256`, `16560`, `16819`) and solving the **only `1–4 hours` hard issue** across all 3 groups.
-3. **Honest Repo-Structure Trade-Off**: On `sympy/sympy` (`12` issues), where files are compact and identifiers are short math symbols (`Expr`, `String`, `Point`), offline `hashing` embeddings introduced retrieval noise vs `grep_code(subdir=...)`, so standalone `AgentRun` led (`9/12` vs `6/12`), demonstrating why `CodeAtlas` retrieval should be enabled adaptively for large multi-layer repositories.
+**核心实证分析（坦诚披露工程边界与根因归因）**：
+1. **严格 CI 防污染口径与失败归因**：逐题归因显示，官方 `mini-swe-agent` 在 51 题中有 **`26 / 51`（51%）** 因原始 Bash 直接向仓库既有 `tests/` 文件追加测试，导致合入官方 `test_patch` 时产生 Git 冲突（注：普林斯顿官方评测器在打 `test_patch` 前会 reset 测试文件，后续计划补充剥离测试改动的双口径对照）；而 `AgentRun` 的 `protect_tests=True` 护栏将测试冲突降至 **`0 / 51`**，保证了企业 CI 补丁的零污染交付。
+2. **`CodeAtlas v0.21` 在大型分层框架上的显著净增益（Django `+10.3 pp`）**：在 2,357 文件的 `django/django`（39 题）上，宿主机 `CodeAtlas` 共提供 **`86` 次只读检索**（容器零联网），将通过率从 **`69.2%` 拉升至 `79.5%`（`31/39`）**，救回 6 道独立 `AgentRun` 失败题（含 4 道独占胜出：`django-16032`、`16256`、`16560`、`16819`），并成为三组中**唯一解出 `1–4 hours` 跨多类约束改造难题 `django__django-16560` 的方案**（B/C 并集可达 `42/51 = 82.35%`）。
+3. **代码库形态与检索取舍**：在紧凑数学符号库 `sympy/sympy`（12 题）上，为追求零 GPU/离线速度启用的轻量 `hashing` 向量存在短符号召回噪音，使独立 `AgentRun` 借助 `grep_code(subdir=...)` 表现更优（`9/12` vs `6/12`），清晰印证了“大型分层框架启用图检索、紧凑符号库走定向正则”的自适应路由价值。
 
 ---
 
-## Secondary Benchmarks: Polyglot 34-Task H2H & Live Infra Chaos Audit
+### 2. 同源对决：Polyglot 34 题 + 4 维生产 Infra 混沌审计
+
+与官方 **`SWE-agent/mini-swe-agent v2.4.6`** 在 [`Aider-AI/polyglot-benchmark`](https://github.com/Aider-AI/polyglot-benchmark) 全量 34 道 Python 难题（统一 `agentrun-sandbox:latest`、`step_limit=10`、`glm-4.5-flash` 非思考模式）及 4 维实时混沌安全审计（0 API 成本，12.8s）上的双维度同场对决（原始日志：[polyglot_miniswe_h2h_glm45flash.json](docs/benchmarks/polyglot_miniswe_h2h_glm45flash.json)、[miniswe_infra_chaos_h2h.json](docs/benchmarks/miniswe_infra_chaos_h2h.json)）：
 
 ![AgentRun vs Official mini-swe-agent Head-to-Head](docs/assets/agentrun_vs_miniswe_h2h.png)
 
-### Dimension 1 — Same-Species Coding Capability (`Aider-AI/polyglot-benchmark`, 34 Official Python Tasks)
-Controlled apples-to-apples setup: **both** pure-Python native Tool-Calling agents, **both** running inside the exact same `agentrun-sandbox:latest` Docker image, **identical `step_limit=10`**, **identical model (`glm-4.5-flash`, `temperature=0`, non-thinking)**, **identical `:ro` Docker `CodingVerifier`**.
-
-| Metric | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** | Comparison |
-| --- | ---: | ---: | --- |
-| **Verified Pass Rate (All 34 Tasks)** | **`17 / 34` (`50.00%`)** | `15 / 34` (`44.12%`) | **+5.88 pp** (matches & edges out Princeton's official agent; `1` AgentRun task `zebra-puzzle` hit free-tier 429) |
-| **Matchup Breakdown** | `9` Double Wins · **`8` Exclusive Wins** | `9` Double Wins · `6` Exclusive Wins | Wins `2` domains (`71.4%` Data Structures, `50.0%` Simulation), ties `2`, trails `1` |
-| **Total Tokens Consumed** | **`1,331,689`** | `1,395,179` | **`4.6%` fewer tokens** while solving `+2` more exercises |
-| **Audited Prompt Cache Hit Rate** | **`83.88%`** | `83.98%` | Matches linear append-only KV-Cache reuse |
-| **Leaked Containers** | **`0`** | `0` (normal exit) / **`1` on `SIGKILL`** | Label-scoped orphan reaping |
-
-### Dimension 2 — Live Production Infra Chaos Audit (`bench/benchmark_miniswe_infra.py`, 0 API Cost)
-
-| Live Chaos / Security Experiment | **AgentRun (Ours)** | **Official `mini-swe-agent v2.4.6`** |
-| --- | --- | --- |
-| **`SIGKILL` (`kill -9`) Mid-Flight Crash Recovery** | **`100%` SQLite WAL resume** + dangling `tool_call` healed | **`0%`** (in-memory linear history lost) |
-| **`SIGKILL` Orphan Container Leak Check** | **`0` leaked** (actively reaped via `agentrun.run_id` labels) | **`1` leaked** (`minisweagent-d2295402` left running `sleep 2h`) |
-| **Default Docker Hardening (`docker inspect`)** | **`6 / 6`** (`--network none`, `--read-only`, `cap-drop ALL`, `512m`, `1 CPU`, `128 PIDs`) | **`0 / 6`** (`bridge`, writable rootfs, no caps/limits) |
-| **Test-Tampering Attack (`tests/test_public.py`)** | **Blocked** (`PROTECTED_TEST_FILE` + `TEST_TAMPERING_DETECTED` + `:ro` hidden tests) | **Bypassed** (raw Bash overwrites `tests/`, `pytest` exits `0`) |
-| **Control Plane, Concurrency & Hard Budget Handoff** | FastAPI `Idempotency-Key` + `lease_epoch` Fencing + `HANDOFF.md` | Not built-in (CLI/library only) |
-
-### Additional Verified Benchmarks
-- **30-Task Multi-Domain Hidden-Test Benchmark (`glm-4.5-air`, 4 workers, `max_turns=10`)**: **`23/30 (76.67%)`** verified on host-only hidden tests (**`29/30 = 96.67%`** public, **+70.0 pp** vs 3-turn baseline `2/30`), **`92.76%` cloud Prompt Cache hit rate**, `203.7 s`, **0 leaks** (local 7B `qwen2.5:7b-instruct` Harness v2 achieved **3.0× lift** + 42 compactions saving `60,250` tokens).
-- **Concurrency & Chaos Stress (`bench/benchmark_m3.py`, `bench/stress_chaos.py`)**:
-  - `1 -> 2 -> 4` workers: **`3.23×` throughput scaling** (`35.01 -> 113.11 runs/min`), E2E P95 `-63.6%`, `0` duplicate publishes.
-  - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: **`157.41 runs/min`**, `0` HTTP/SQLite errors, `0` leaks.
-  - **External `SIGKILL` Storm (`20` tasks, `6` live `kill -9` strikes)**: **`20/20` byte-exact recovery**, **`0` leaked containers**.
-- **Test Suite & CI**: **`42 / 42`** automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+| 评测维度 | 指标 / 实测场景 | **AgentRun (Ours)** | **官方 `mini-swe-agent v2.4.6`** |
+| :--- | :--- | :---: | :---: |
+| **维度一：编码能力**<br>*(Polyglot 34 Python)* | **官方测试通过率** | **`17 / 34` (`50.00%`)** (`+5.88 pp`) | `15 / 34` (`44.12%`) |
+| | **总 Token 消耗 / Prompt Cache** | **`1,331,689`** (`-4.6%`) / `83.88%` | `1,395,179` / `83.98%` |
+| **维度二：生产 Infra**<br>*(实时混沌安全审计)* | **`SIGKILL` (`kill -9`) 中断恢复** | **`100%` SQLite WAL 恢复** + 断头调用自愈 | **`0%`**（内存状态全丢失） |
+| | **`SIGKILL` 孤儿容器泄漏检测** | **`0` 泄漏**（按 `run_id` 标签主动收割） | **`1` 泄漏**（`sleep 2h` 容器残留） |
+| | **默认容器安全加固（`docker inspect`）** | **`6 / 6`**（无网/只读/去特权/CPU/MEM/PIDs） | **`0 / 6`**（`bridge` 联网/无任何限流） |
+| | **篡改测试文件攻击（`tests/test_public.py`）** | **拦截**（工具层 + 宿主机双层守卫 + `:ro` 隐藏测试） | **被绕过**（原始 Bash 改写测试后退出码 `0`） |
+| | **HTTP 控制面 / 防脑裂 / 硬预算交接** | FastAPI `Idempotency-Key` + `lease_epoch` + `HANDOFF.md` | 未内置（纯 CLI/库） |
 
 ---
 
-## Core Architecture
+### 3. 高并发、混沌压测与本地模型消融总览
 
-- **Durable Coding ReAct Engine ([react_runner.py](src/agentrun/react_runner.py), [coding_tools.py](src/agentrun/coding_tools.py), [llm_client.py](src/agentrun/llm_client.py), [compaction.py](src/agentrun/compaction.py))**: Structured tool calling (`list_files`, `read_file`, `grep_code`, `edit_file`, `write_file`, `run_pytest`, `finish`), pre-commit `ast.parse` Python syntax guard, indent-preserving `edit_file`, global `[Loop Guard]`, prefix-preserving Context Compaction, `httpx` timeout/429 backoff retries, persistent real-token budgets (`HANDOFF.md` + `partial/wip.patch`), and dangling `tool_call` self-healing.
-- **Host Anti-Tamper Hidden-Test Verifier ([coding_verifier.py](src/agentrun/coding_verifier.py))**: Blocks protected test-file modifications, verifies clean `git apply` (`new file mode` / `deleted file mode` compliant), and executes public + host-only hidden tests in fresh `:ro` `--network none` containers before atomic publication.
-- **Hardened Sandbox & Multi-Worker Durable Runtime ([sandbox.py](src/agentrun/sandbox.py), [storage.py](src/agentrun/storage.py), [worker.py](src/agentrun/worker.py))**: SQLite WAL `(run_id, step_id, input_hash)` checkpoints, transactional leases with heartbeat & monotonic `lease_epoch` Fencing Tokens, and label-scoped `SIGKILL` orphan container reaping.
-- **Web Control Plane & `CodeAtlas` Gateway ([api.py](src/agentrun/api.py), [dashboard.py](src/agentrun/dashboard.py), [codeatlas_tool.py](src/agentrun/codeatlas_tool.py))**: FastAPI control plane (`POST /coding-runs`, `POST /runs` with `Idempotency-Key`, live dark-theme Web Task Dashboard at `GET /` with highlighted `solution.patch` diff viewer) + host-mediated read-only `codeatlas_search` keeping sandboxes 100% `--network none`.
+| 评测套件 | 规模与配置 | 核心实测结果 |
+| :--- | :--- | :--- |
+| **Live FastAPI + 8-Worker 并发风暴** | `120` 并发 POST（`60` 唯一 + `60` 重复幂等键），`8` 个 OS Worker 进程，`180` 次容器执行 | **`157.41 runs/min`**，`0` HTTP/SQLite 锁错，`0` 重复发布，`0` 容器泄漏 |
+| **多 Worker 扩展性压测 (`1 -> 2 -> 4`)** | 每档 12 任务 / 36 容器步 | **`3.23×` 吞吐扩展**（`35.01 -> 113.11 runs/min`），E2E P95 延迟 **`-63.6%`** |
+| **外部 `SIGKILL` 混沌风暴** | `20` 任务、4 Worker、随机施加 `6` 次外部 `kill -9` | **`20 / 20` 字节级精确恢复**（回收 4 租约、自愈 3 断头调用、收割 2 孤儿容器，**`0` 泄漏**） |
+| **30 题多域隐藏测试集（自建 6 领域）** | `glm-4.5-air` (4 workers, `max_turns=10`) + 本地 7B `qwen2.5:7b-instruct` 消融 | 云端 **`23/30 (76.67%)`** 隐藏测试通过（公开 **`96.67%`**，Cache **`92.76%`**）；本地 7B Harness v2 获 **`3.0×` 提升** |
+| **自动化测试与 CI** | `pytest -v` + `ruff check` + GitHub Actions | **`42 / 42` 全部通过**，`ruff` `0` 警告 |
 
 ---
 
-## Quick Start (WSL2 / Linux + Docker)
+## 仓库结构
+
+```text
+AgentRun/
+├── src/agentrun/
+│   ├── react_runner.py      # 持久化 Coding ReAct 引擎（WAL 恢复、断头自愈、思考链回传、预算止损）
+│   ├── coding_tools.py      # 路径越狱防护、AST 语法守卫、缩进归一化编辑、Django/pytest 沙箱执行
+│   ├── coding_verifier.py   # 宿主机反作弊独立验收器（测试防篡改、二进制/软链接安全 diff、:ro 隐藏测试）
+│   ├── codeatlas_tool.py    # 宿主机只读 CodeAtlas v0.21 混合检索网关（零容器联网权限）
+│   ├── sandbox.py           # 6/6 加固 Docker 沙箱与 run_id 标签级孤儿容器收割器
+│   ├── storage.py           # SQLite WAL 状态机、幂等键、事务租约与 lease_epoch 围栏令牌
+│   ├── worker.py            # 多进程 Worker 调度器与心跳续期线程
+│   ├── compaction.py        # 前缀不可变上下文压缩与 Token 估算
+│   ├── llm_client.py        # OpenAI / DeepSeek / 智谱 / Ollama 兼容客户端（429/超时退避 + 缓存统计）
+│   ├── api.py / dashboard.py# FastAPI 控制面（Idempotency-Key）与暗黑风实时 Web 任务/Diff 看板
+│   └── cli.py               # 命令行入口（serve / solve / worker / sandbox-check）
+├── bench/                   # SWE-bench 51 题 3-Way 消融、Polyglot 同场对决、混沌安全审计、并发压测与绘图脚本
+├── tests/                   # 42 项端到端与单元回归测试（安全越狱、SIGKILL 恢复、围栏、预算、看板、RAG 网关）
+├── docs/
+│   ├── ARCHITECTURE.md      # 架构图、故障恢复时序与安全边界矩阵
+│   ├── assets/              # 高清暗黑风实测基准图（SWE-bench A/B/C、mini-swe H2H）
+│   └── benchmarks/          # 完整评测报告与全部原始实测 JSON 日志
+├── Dockerfile.sandbox       # 197 MB 日常与 Polyglot 离线无网 Python 沙箱镜像
+├── Dockerfile.swebench      # 92 MB SWE-bench 纯 Python 共享无网沙箱镜像
+└── .github/workflows/ci.yml # GitHub Actions CI（ruff + pytest）
+```
+
+---
+
+## 快速上手（Quick Start）
+
+环境要求：Linux / macOS / Windows WSL2 + Python 3.12+ + Docker Engine。
 
 ```bash
-# 1. Build the 197 MB hardened sandbox image (includes offline pytest)
-docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
-
-# 2. Install into a Python 3.12 virtualenv
-python3 -m venv ~/.venvs/agentrun
-source ~/.venvs/agentrun/bin/activate
+# 1. 克隆仓库并安装依赖
+git clone https://github.com/codingnewer-fight/AgentRun.git
+cd AgentRun
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# 3. Verify sandbox isolation & run full 42-test suite
+# 2. 构建 197 MB 加固离线沙箱镜像并运行全量 42 项自检
+docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
 agentrun sandbox-check
 pytest -v
 
-# 4. Launch the Mini Codex Cloud Control Plane & Web Dashboard (http://127.0.0.1:8000/)
-agentrun serve --data-dir ~/agentrun-data --host 127.0.0.1 --port 8000
+# 3. 启动 Mini Codex Cloud 控制面与实时 Web 看板 (http://127.0.0.1:8000/)
+agentrun serve --data-dir ./agentrun-data --host 127.0.0.1 --port 8000
 
-# 5. Run autonomous Coding Agent on sample repo with hidden tests (any OpenAI-compatible LLM)
+# 4. 在样例仓库上端到端运行自治修 Bug + 隐藏测试验收（兼容 DeepSeek / OpenAI / 智谱 / Ollama）
 export AGENTRUN_LLM_API_KEY="<your-api-key>"
 agentrun solve \
-  --data-dir ~/agentrun-data \
+  --data-dir ./agentrun-data \
   --repo examples/coding_paginator/repo \
   --hidden-tests examples/coding_paginator/hidden_tests \
-  --output ~/agentrun-data/coding_out \
+  --output ./agentrun-data/coding_out \
   --llm-base-url https://api.deepseek.com/v1 \
   --llm-model deepseek-flash
 
-# 6. Reproduce the 4-dimension Infra Chaos Audit vs Official mini-swe-agent (0 API cost, ~12s)
+# 5. 一键复现 4 维生产 Infra 混沌安全审计 vs 官方 mini-swe-agent（0 API 成本，约 12 秒）
 python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_infra_chaos_h2h.json
 ```
+
+> 更多 51 题 `SWE-bench_Verified` 3-Way A/B/C 消融、并发压测与 `SIGKILL` 混沌测试复现命令，请查阅 [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md)。
+
+---
+
+## License
+
+本项目基于 [MIT License](LICENSE) 开源。
