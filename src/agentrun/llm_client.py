@@ -66,6 +66,7 @@ class LLMResponse(BaseModel):
     """Normalized multi-turn LLM response including tool calls and token accounting."""
 
     content: str = ""
+    reasoning_content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     prompt_tokens: int = 0
     cached_tokens: int = 0
@@ -204,6 +205,8 @@ class OpenAICompatToolClient(ToolCallingClient):
         choice = body["choices"][0]
         msg = choice.get("message") or {}
         content = str(msg.get("content") or "")
+        raw_rc = msg.get("reasoning_content")
+        reasoning_content = str(raw_rc) if raw_rc is not None else None
         raw_tcs = msg.get("tool_calls") or []
 
         parsed_calls: list[ToolCall] = []
@@ -236,6 +239,7 @@ class OpenAICompatToolClient(ToolCallingClient):
 
         return LLMResponse(
             content=content,
+            reasoning_content=reasoning_content,
             tool_calls=parsed_calls,
             prompt_tokens=prompt_tok,
             cached_tokens=cached_tok,

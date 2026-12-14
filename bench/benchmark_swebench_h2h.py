@@ -152,18 +152,21 @@ def _evaluate_swebench_patch(
     if not _apply_patch(snap, official_test_patch):
         return False, "Official test_patch conflicted with agent patch."
 
-    ok, rc, tail = _run_test_in_sandbox(
-        sandbox=DockerSandbox(),
-        work_dir=snap,
-        cmd=test_cmd,
-        pythonpath=pythonpath,
-        run_id=run_id,
-        step_id="official_eval",
-        timeout_s=60.0,
-    )
-    if ok:
-        return True, None
-    return False, f"Official SWE-bench tests failed (rc={rc}): {tail[:180]}"
+    try:
+        ok, rc, tail = _run_test_in_sandbox(
+            sandbox=DockerSandbox(),
+            work_dir=snap,
+            cmd=test_cmd,
+            pythonpath=pythonpath,
+            run_id=run_id,
+            step_id="official_eval",
+            timeout_s=60.0,
+        )
+        if ok:
+            return True, None
+        return False, f"Official SWE-bench tests failed (rc={rc}): {tail[:180]}"
+    finally:
+        shutil.rmtree(snap, ignore_errors=True)
 
 
 def _run_agentrun_swebench(
@@ -192,12 +195,13 @@ def _run_agentrun_swebench(
         cpus="1.5",
         pids_limit=256,
         timeout_seconds=45.0,
+        max_output_bytes=16384,
     )
     sandbox = DockerSandbox(default_limits=limits)
     client = OpenAICompatToolClient(
         base_url=base_url,
         model=model,
-        timeout_seconds=90.0,
+        timeout_seconds=120.0,
         disable_thinking=disable_thinking,
     )
     gateway = (
@@ -215,7 +219,7 @@ def _run_agentrun_swebench(
         work_root=data_dir / "workspaces",
         limits=limits,
         max_turns=max_steps,
-        compact_threshold_tokens=16000,
+        compact_threshold_tokens=64000,
         protect_tests=True,
         codeatlas_gateway=gateway,
         run_public_tests_in_verify=False,
@@ -239,7 +243,7 @@ def _run_agentrun_swebench(
         output_dir=out_dir,
         request_key=f"swe-{group_tag}-{safe_id}",
         max_calls=max_steps + 4,
-        max_tokens=200000,
+        max_tokens=500000,
     )
     t0 = time.monotonic()
     try:
@@ -275,6 +279,7 @@ def _run_agentrun_swebench(
             "total_tokens": res.total_tokens,
             "prompt_tokens": res.prompt_tokens,
             "cached_tokens": res.cached_tokens,
+            "completion_tokens": max(0, res.total_tokens - res.prompt_tokens),
             "compactions": res.compaction_count,
             "duration_ms": int((time.monotonic() - t0) * 1000),
             "error": None if passed else (eval_err or res.error),
@@ -320,7 +325,7 @@ def _run_miniswe_swebench(
     ms_repo = work_dir / "ms_repo"
     if ms_repo.exists():
         shutil.rmtree(ms_repo)
-    shutil.copytree(base_repo, ms_repo)
+    shutil.copytree(base_repo, ms_repo, symlinks=True)
 
     prompt_file = work_dir / "ms_prompt.txt"
     prompt_file.write_text(
@@ -382,6 +387,7 @@ def _run_miniswe_swebench(
             "steps": int(raw.get("steps") or 0),
             "prompt_tokens": int(raw.get("prompt_tokens") or 0),
             "cached_tokens": int(raw.get("cached_tokens") or 0),
+            "completion_tokens": int(raw.get("completion_tokens") or 0),
             "total_tokens": int(raw.get("total_tokens") or 0),
             "duration_ms": int(raw.get("duration_ms") or duration_ms),
             "error": None if passed else err,
@@ -418,6 +424,13 @@ def _summarize_group(rows: list[dict[str, Any]], group: str) -> dict[str, Any]:
     passed = sum(1 for x in present if x.get("passed"))
     prompt_t = sum(int(x.get("prompt_tokens") or 0) for x in present)
     cached_t = sum(int(x.get("cached_tokens") or 0) for x in present)
+    comp_t = sum(
+        int(
+            x.get("completion_tokens")
+            or max(0, int(x.get("total_tokens") or 0) - int(x.get("prompt_tokens") or 0))
+        )
+        for x in present
+    )
     total_t = sum(int(x.get("total_tokens") or 0) for x in present)
     step_key = "steps" if group == "miniswe" else "turns"
     passed_steps = [int(x.get(step_key) or 0) for x in present if x.get("passed")]
@@ -431,6 +444,9 @@ def _summarize_group(rows: list[dict[str, Any]], group: str) -> dict[str, Any]:
         "avg_steps_passed": (
             round(sum(passed_steps) / len(passed_steps), 2) if passed_steps else 0.0
         ),
+        "prompt_tokens": prompt_t,
+        "cached_tokens": cached_t,
+        "completion_tokens": comp_t,
         "total_tokens": total_t,
         "prompt_cache_hit_pct": round((cached_t / prompt_t) * 100.0, 2) if prompt_t else 0.0,
         "avg_duration_ms": (
@@ -665,6 +681,7 @@ def main() -> int:
                     leaked=0,
                 )
                 out_path.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+                shutil.rmtree(ex_td, ignore_errors=True)
         finally:
             if ca_server is not None:
                 ca_server.stop()

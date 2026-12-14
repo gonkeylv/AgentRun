@@ -149,7 +149,7 @@ class CodingVerifier:
             clean_repo = root / "clean_repo"
             scratch = root / "scratch"
             scratch.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(original_repo, clean_repo, ignore=_IGNORE_COPY)
+            shutil.copytree(original_repo, clean_repo, ignore=_IGNORE_COPY, symlinks=True)
 
             # Validate & apply unified patch cleanly via `git apply`
             if patch.patch_text.strip():

@@ -34,7 +34,9 @@ def _extract_token_totals(messages: list[dict[str, Any]]) -> tuple[int, int, int
         prompt_total += int(usage.get("prompt_tokens") or 0)
         completion_total += int(usage.get("completion_tokens") or 0)
         details = usage.get("prompt_tokens_details") or {}
-        cached_total += int(details.get("cached_tokens") or 0)
+        cached_total += int(
+            details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0
+        )
     return prompt_total, completion_total, cached_total
 
 
@@ -80,7 +82,7 @@ def main() -> int:
     agent_cfg.pop("agent_class", None)
     agent_cfg["step_limit"] = args.step_limit
     agent_cfg["cost_limit"] = 0.0
-    agent_cfg["wall_time_limit_seconds"] = 240
+    agent_cfg["wall_time_limit_seconds"] = 360
 
     model_cfg = dict(cfg.get("model") or {})
     model_cfg.pop("model_class", None)
@@ -88,7 +90,7 @@ def main() -> int:
     model_kwargs["temperature"] = 0
     model_kwargs["api_base"] = args.llm_base_url
     model_kwargs["api_key"] = api_key
-    model_kwargs["timeout"] = 60
+    model_kwargs["timeout"] = 120
     model_kwargs["num_retries"] = 5
     if args.disable_thinking:
         model_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}

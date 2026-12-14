@@ -119,8 +119,14 @@ def _format_tool_message(result: ToolResult) -> dict[str, Any]:
     }
 
 
-def _format_assistant_message(content: str, tool_calls: list[ToolCall]) -> dict[str, Any]:
+def _format_assistant_message(
+    content: str,
+    tool_calls: list[ToolCall],
+    reasoning_content: str | None = None,
+) -> dict[str, Any]:
     msg: dict[str, Any] = {"role": "assistant", "content": content or ""}
+    if reasoning_content is not None:
+        msg["reasoning_content"] = reasoning_content
     if tool_calls:
         msg["tool_calls"] = [
             {
@@ -136,12 +142,43 @@ def _format_assistant_message(content: str, tool_calls: list[ToolCall]) -> dict[
     return msg
 
 
-def _system_prompt(protect_tests: bool) -> str:
+def _system_prompt(
+    protect_tests: bool,
+    *,
+    large_repo: bool = False,
+    has_codeatlas: bool = False,
+) -> str:
     test_rule = (
         "- NEVER edit test files (`tests/`, `test_*.py`). Only modify source files.\n"
         if protect_tests
         else ""
     )
+    if large_repo:
+        locate_step = (
+            "1. Use `codeatlas_search` first to pinpoint the exact source files, symbols, and "
+            "line numbers related to the issue, then inspect them with `read_file` "
+            "(using `start_line`/`end_line`).\n"
+            if has_codeatlas
+            else "1. Use `grep_code` / `list_files` to locate the relevant source files, then "
+            "inspect them with `read_file` (using `start_line`/`end_line`).\n"
+        )
+        return (
+            "You are AgentRun, an autonomous Coding Agent executing inside an isolated sandbox.\n"
+            "Workflow (Large Multi-File Repository):\n"
+            f"{locate_step}"
+            "2. Apply a clean, minimal root-cause fix with `edit_file`.\n"
+            "3. Verify your fix by calling `run_pytest` with a TARGETED `target` (e.g., the "
+            "specific module's test file or test label—NEVER run the entire repository suite "
+            "with `{}`).\n"
+            "4. Once your fix is applied and targeted existing tests pass, IMMEDIATELY call "
+            "`finish` with a concise summary—do NOT waste extra turns inspecting unrelated "
+            "files or trying to add new test files.\n"
+            "Rules:\n"
+            f"{test_rule}"
+            "- Do NOT copy line-number prefixes (like '7: ') into `edit_file`.\n"
+            "- Fix the general root cause and edge cases; never hardcode test values.\n"
+            "- Never repeat an identical tool call that already succeeded or failed."
+        )
     return (
         "You are AgentRun, an autonomous Coding Agent executing inside an isolated sandbox.\n"
         "Workflow:\n"
@@ -277,17 +314,41 @@ class CodingReActRunner:
         self, run: RunRecord, work_repo: Path
     ) -> tuple[list[dict[str, Any]], int, int]:
         """Replay persisted SQLite ReAct events into OpenAI messages and heal dangling calls."""
-        repo_files = sorted(_iter_repo_files(work_repo).keys())[:100]
-        files_block = "\n".join(f"- {p}" for p in repo_files) if repo_files else "(empty)"
-        start_hint = (
-            "Start by reading the stub file, implementing the complete solution with "
-            "`write_file`/`edit_file`, and running `run_pytest` to verify (official tests "
-            "execute externally in a read-only sandbox and are not readable in the workspace)."
-            if self.external_pytest_feedback
-            else "Start by reading the relevant source/test files or running `run_pytest`."
-        )
+        all_repo_files = sorted(_iter_repo_files(work_repo).keys())
+        large_repo = len(all_repo_files) > 120 or not self.run_public_tests_in_verify
+        if large_repo:
+            top_dirs = sorted({p.split("/", 1)[0] for p in all_repo_files})[:40]
+            files_block = (
+                f"({len(all_repo_files)} files total; top-level entries: "
+                + ", ".join(top_dirs)
+                + ")"
+            )
+            start_hint = (
+                "Start by calling `codeatlas_search` to pinpoint the relevant source files "
+                "and symbols."
+                if self.tools.codeatlas_gateway is not None
+                else "Start by using `grep_code` or `list_files` to locate the relevant source "
+                "files."
+            )
+        else:
+            repo_files = all_repo_files[:100]
+            files_block = "\n".join(f"- {p}" for p in repo_files) if repo_files else "(empty)"
+            start_hint = (
+                "Start by reading the stub file, implementing the complete solution with "
+                "`write_file`/`edit_file`, and running `run_pytest` to verify (official tests "
+                "execute externally in a read-only sandbox and are not readable in the workspace)."
+                if self.external_pytest_feedback
+                else "Start by reading the relevant source/test files or running `run_pytest`."
+            )
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": _system_prompt(self.protect_tests)},
+            {
+                "role": "system",
+                "content": _system_prompt(
+                    self.protect_tests,
+                    large_repo=large_repo,
+                    has_codeatlas=self.tools.codeatlas_gateway is not None,
+                ),
+            },
             {
                 "role": "user",
                 "content": (
@@ -323,8 +384,13 @@ class CodingReActRunner:
                 turns_seen = max(turns_seen, int(ev.payload.get("turn", turns_seen + 1)))
                 pending_turn = turns_seen
                 tcs = [ToolCall.model_validate(c) for c in ev.payload.get("tool_calls", [])]
+                raw_rc = ev.payload.get("reasoning_content")
                 messages.append(
-                    _format_assistant_message(str(ev.payload.get("content") or ""), tcs)
+                    _format_assistant_message(
+                        str(ev.payload.get("content") or ""),
+                        tcs,
+                        reasoning_content=str(raw_rc) if raw_rc is not None else None,
+                    )
                 )
                 for tc in tcs:
                     pending_calls[tc.call_id] = tc
@@ -582,7 +648,7 @@ class CodingReActRunner:
 
         if not work_repo.is_dir():
             run_workspace.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(orig_repo, work_repo, ignore=_IGNORE_COPY)
+            shutil.copytree(orig_repo, work_repo, ignore=_IGNORE_COPY, symlinks=True)
 
         self.store.update_run_status(
             run_id,
@@ -681,6 +747,7 @@ class CodingReActRunner:
                     "turn": turn,
                     "model_name": llm_resp.model_name,
                     "content": llm_resp.content,
+                    "reasoning_content": llm_resp.reasoning_content,
                     "tool_calls": [tc.model_dump() for tc in llm_resp.tool_calls],
                     "usage": {
                         "prompt_tokens": llm_resp.prompt_tokens,
@@ -691,7 +758,13 @@ class CodingReActRunner:
                 },
                 step_id=f"turn_{turn}",
             )
-            messages.append(_format_assistant_message(llm_resp.content, llm_resp.tool_calls))
+            messages.append(
+                _format_assistant_message(
+                    llm_resp.content,
+                    llm_resp.tool_calls,
+                    reasoning_content=llm_resp.reasoning_content,
+                )
+            )
 
             if self.fault_injector is not None:
                 self.fault_injector.maybe_trigger("after_llm_turn_before_tool_exec", turn=turn)

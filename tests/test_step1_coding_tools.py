@@ -390,3 +390,37 @@ def test_extract_unified_patch_handles_added_and_deleted_files_with_git_apply(
     assert res.passed is True, res.errors
 
 
+def test_extract_unified_patch_skips_binary_assets_and_grep_subdir(tmp_path: Path) -> None:
+    orig = tmp_path / "orig"
+    mod = tmp_path / "mod"
+    (orig / "pkg_a").mkdir(parents=True)
+    (orig / "pkg_b").mkdir(parents=True)
+    (orig / "pkg_a" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (orig / "pkg_b" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    shutil.copytree(orig, mod, symlinks=True)
+    (mod / "pkg_a" / "mod.py").write_text("VALUE = 2\n", encoding="utf-8")
+    # Binary PNG artifact added in workspace must be skipped so git apply never corrupts
+    (mod / "icon.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00")
+
+    patch = extract_unified_patch(orig, mod)
+    assert patch.changed_files == ["pkg_a/mod.py"]
+    assert patch.added_files == []
+    assert "icon.png" not in patch.patch_text
+
+    tools = CodingToolRegistry(DockerSandbox())
+    r_sub = tools.execute(
+        ToolCall(
+            call_id="grep-sub",
+            tool_name="grep_code",
+            arguments={"pattern": "VALUE", "subdir": "pkg_b"},
+        ),
+        repo_dir=mod,
+        run_id="grep-sub",
+        step_id="s1",
+    )
+    assert r_sub.ok is True
+    assert "pkg_b/mod.py:1:" in r_sub.output
+    assert "pkg_a/mod.py" not in r_sub.output
+
+
+

@@ -109,6 +109,10 @@ class ReadFileArgs(BaseModel):
 
 class GrepCodeArgs(BaseModel):
     pattern: str = Field(min_length=1, max_length=200, description="Python regex pattern to match.")
+    subdir: str = Field(
+        default=".",
+        description="Optional relative subdirectory to restrict search, e.g. 'django/forms'.",
+    )
     glob: str = Field(default="*.py", max_length=64, description="Filename glob filter.")
     max_matches: int = Field(default=50, ge=1, le=200)
 
@@ -211,6 +215,16 @@ def _iter_repo_files(root: Path) -> dict[str, Path]:
     return files
 
 
+def _is_binary_file(path: Path) -> bool:
+    """Return True if file contains NUL bytes in its first 8 KiB (binary asset)."""
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(8192)
+        return b"\x00" in chunk
+    except OSError:
+        return True
+
+
 def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSummary:
     """Compute deterministic git-apply-compatible unified diff between two repo snapshots."""
     orig_files = _iter_repo_files(original_repo)
@@ -226,6 +240,12 @@ def extract_unified_patch(original_repo: Path, modified_repo: Path) -> PatchSumm
     for rel in all_paths:
         orig_p = orig_files.get(rel)
         mod_p = mod_files.get(rel)
+
+        # Skip binary files (e.g., PNGs, .mo catalogs, SQLite DBs) to avoid corrupt text diffs
+        if (orig_p is not None and _is_binary_file(orig_p)) or (
+            mod_p is not None and _is_binary_file(mod_p)
+        ):
+            continue
 
         orig_text = orig_p.read_text(encoding="utf-8", errors="replace") if orig_p else None
         mod_text = mod_p.read_text(encoding="utf-8", errors="replace") if mod_p else None
@@ -577,10 +597,23 @@ class CodingToolRegistry:
                 error_message=f"Invalid regex '{args.pattern}': {exc}",
             )
 
+        search_root = resolve_repo_path(repo_dir, args.subdir, allow_root=True)
+        if not search_root.is_dir():
+            return ToolResult(
+                call_id=tool_call.call_id,
+                tool_name=tool_call.tool_name,
+                ok=False,
+                error_code="NOT_FOUND",
+                error_message=f"Directory not found: '{args.subdir}'",
+            )
+        repo_resolved = repo_dir.resolve()
         matches: list[str] = []
-        for rel, fpath in _iter_repo_files(repo_dir).items():
+        for _rel, fpath in _iter_repo_files(search_root).items():
             if args.glob and not fnmatch.fnmatch(fpath.name, args.glob):
                 continue
+            if _is_binary_file(fpath):
+                continue
+            rel = fpath.relative_to(repo_resolved).as_posix()
             text = fpath.read_text(encoding="utf-8", errors="replace")
             for lineno, line in enumerate(text.splitlines(), start=1):
                 if regex.search(line):
