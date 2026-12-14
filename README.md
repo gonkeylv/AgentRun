@@ -16,9 +16,28 @@ Today's open-source ecosystem is polarized:
 
 ---
 
-## Head-to-Head Evaluation: AgentRun vs Official `SWE-agent/mini-swe-agent v2.4.6`
+## Flagship Evaluation: 51-Task Real `SWE-bench_Verified` 3-Way A/B/C Controlled Ablation
 
-Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM). Full methodology, raw JSON logs, and reproduction commands: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Measured on WSL2 Ubuntu 24.04 + native Docker Engine `29.10.2` (i7-13700H, 15.8 GB RAM). All **51 real multi-file open-source GitHub issues** (`django/django` 39 issues, ~2,357 files + `sympy/sympy` 12 issues, ~1,800 files) are validated against official `SWE-bench_Verified` `gold_patch` + `test_patch` inside the shared `--network none` `agentrun-swebench:latest` sandbox (`docs/benchmarks/swebench_verified_subset.json`). Full raw logs & methodology: [docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md](docs/benchmarks/RELIABILITY_AND_CONCURRENCY.md) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+![SWE-bench Verified 51-Task 3-Way A/B/C Ablation](docs/assets/swebench_abc_ablation.png)
+
+Controlled 3-way protocol (`docs/benchmarks/swebench_abc_deepseek_flash.json`, **153 total runs**, identical `base_commit`, `problem_statement`, Docker image, `max_steps=20`, **`deepseek-flash` / DeepSeek-V4.1-Flash**, and official `test_patch` evaluator):
+
+| Evaluation Group | **Overall (51 Issues)** | **Django (39 Issues, 2.3k Files)** | **SymPy (12 Issues)** | **Hard Tier (`1–4h`, n=4)** | **Test-Patch Conflicts** | **Avg Steps (Passed)** | **Prompt Cache Hit** | **Leaked Containers** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **A: Official `mini-swe-agent v2.4.6`** | `14 / 51` (`27.45%`) | `12 / 39` (`30.8%`) | `2 / 12` (`16.7%`) | `0 / 4` (`0%`) | `26 / 51` | `17.43` | `92.32%` | `0` (`1` on `SIGKILL`) |
+| **B: `AgentRun` (Standalone)** | **`36 / 51` (`70.59%`)** | `27 / 39` (`69.2%`) | **`9 / 12` (`75.0%`)** | `0 / 4` (`0%`) | **`0 / 51`** | **`14.92`** | `94.24%` | **`0`** |
+| **C: `AgentRun + CodeAtlas v0.21`** | **`37 / 51` (`72.55%`)** | **`31 / 39` (`79.5%`)** | `6 / 12` (`50.0%`) | **`1 / 4` (`25%`)** | **`0 / 51`** | `15.46` | **`94.48%`** | **`0`** |
+
+**Key Empirical Takeaways**:
+1. **Production Infra Guardrails Directly Boost Real SWE-bench Accuracy (`+43.14 pp`)**: Forensic failure attribution revealed that **`26 / 51` (`51%`)** of official `mini-swe-agent` runs failed because raw Bash modified pre-existing `tests/` files and collided with the official held-out `test_patch` (`git apply` conflict). `AgentRun`'s host-side anti-tamper guard (`protect_tests=True`) eliminated test collisions completely (**`0 / 51`**) while reducing passed-task steps (`17.43 -> 14.92`) and maintaining **`94.24%`–`94.48%`** DeepSeek KV-Cache hit rates.
+2. **Real `CodeAtlas v0.21` Hybrid Retrieval Shines on Layered Enterprise Codebases (`+10.3 pp` on Django)**: Running a real host-mediated `CodeAtlas v0.21` server (`86` live read-only searches, `0` container network permissions added) lifted `django/django` resolution from **`69.2%` (`27/39`) to `79.5%` (`31/39`)**, rescuing **6 Django issues** standalone `AgentRun` missed (`4` exclusive wins: `django-16032`, `16256`, `16560`, `16819`) and solving the **only `1–4 hours` hard issue** across all 3 groups.
+3. **Honest Repo-Structure Trade-Off**: On `sympy/sympy` (`12` issues), where files are compact and identifiers are short math symbols (`Expr`, `String`, `Point`), offline `hashing` embeddings introduced retrieval noise vs `grep_code(subdir=...)`, so standalone `AgentRun` led (`9/12` vs `6/12`), demonstrating why `CodeAtlas` retrieval should be enabled adaptively for large multi-layer repositories.
+
+---
+
+## Secondary Benchmarks: Polyglot 34-Task H2H & Live Infra Chaos Audit
 
 ![AgentRun vs Official mini-swe-agent Head-to-Head](docs/assets/agentrun_vs_miniswe_h2h.png)
 
@@ -49,7 +68,7 @@ Controlled apples-to-apples setup: **both** pure-Python native Tool-Calling agen
   - `1 -> 2 -> 4` workers: **`3.23×` throughput scaling** (`35.01 -> 113.11 runs/min`), E2E P95 `-63.6%`, `0` duplicate publishes.
   - **Live FastAPI + 8-Worker Storm (`120` concurrent POSTs / `60` unique + `60` dedup / `180` containers)**: **`157.41 runs/min`**, `0` HTTP/SQLite errors, `0` leaks.
   - **External `SIGKILL` Storm (`20` tasks, `6` live `kill -9` strikes)**: **`20/20` byte-exact recovery**, **`0` leaked containers**.
-- **Test Suite & CI**: **`41 / 41`** automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+- **Test Suite & CI**: **`42 / 42`** automated tests passing (`pytest -v`), `ruff check` `0` warnings, GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ---
 
@@ -73,7 +92,7 @@ python3 -m venv ~/.venvs/agentrun
 source ~/.venvs/agentrun/bin/activate
 pip install -e ".[dev]"
 
-# 3. Verify sandbox isolation & run full 41-test suite
+# 3. Verify sandbox isolation & run full 42-test suite
 agentrun sandbox-check
 pytest -v
 
@@ -88,7 +107,7 @@ agentrun solve \
   --hidden-tests examples/coding_paginator/hidden_tests \
   --output ~/agentrun-data/coding_out \
   --llm-base-url https://api.deepseek.com/v1 \
-  --llm-model deepseek-chat
+  --llm-model deepseek-flash
 
 # 6. Reproduce the 4-dimension Infra Chaos Audit vs Official mini-swe-agent (0 API cost, ~12s)
 python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_infra_chaos_h2h.json

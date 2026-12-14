@@ -26,8 +26,10 @@ import subprocess
 import tempfile
 import time
 from collections import defaultdict
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import httpx
@@ -243,7 +245,7 @@ def _run_agentrun_swebench(
         output_dir=out_dir,
         request_key=f"swe-{group_tag}-{safe_id}",
         max_calls=max_steps + 4,
-        max_tokens=500000,
+        max_tokens=700000,
     )
     t0 = time.monotonic()
     try:
@@ -494,10 +496,12 @@ def main() -> int:
         choices=list(ALL_GROUPS),
     )
     parser.add_argument("--llm-base-url", default="https://api.deepseek.com/v1")
-    parser.add_argument("--llm-model", default="deepseek-chat")
-    parser.add_argument("--max-steps", type=int, default=16)
-    parser.add_argument("--limit", type=int, default=30)
-    parser.add_argument("--pause-seconds", type=float, default=1.0)
+    parser.add_argument("--llm-model", default="deepseek-flash")
+    parser.add_argument("--max-steps", type=int, default=20)
+    parser.add_argument("--limit", type=int, default=51)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--pause-seconds", type=float, default=0.5)
+    parser.add_argument("--off-peak-only", action="store_true")
     parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--output-json", required=True)
@@ -565,42 +569,69 @@ def main() -> int:
             "tasks": rows_s,
         }
 
+    def _in_peak_buffer_bj() -> bool:
+        """Return True within 6 min before or during DeepSeek Mon-Fri peak hours (Beijing Time)."""
+        bj = datetime.now(UTC) + timedelta(hours=8)
+        if bj.weekday() >= 5:
+            return False
+        mins = bj.hour * 60 + bj.minute
+        return (8 * 60 + 54 <= mins < 12 * 60) or (13 * 60 + 54 <= mins < 18 * 60)
+
+    n_workers = max(1, int(args.workers))
+    save_lock = Lock()
+    progress_done = [
+        sum(
+            1
+            for t in tasks
+            if not any(
+                _needs_retry((completed_by_id.get(t["instance_id"]) or {}).get(g), group=g)
+                for g in active_groups
+            )
+        )
+    ]
+
     with tempfile.TemporaryDirectory(prefix="agentrun-swebench-abc-") as raw_td:
         base_td = Path(raw_td)
-        ca_server: _LocalCodeAtlasServer | None = None
-        if "agentrun_codeatlas" in active_groups:
-            ca_server = _LocalCodeAtlasServer(
-                codeatlas_bin=ca_bin,
-                state_dir=base_td / "codeatlas_state",
-                embedding_provider=args.codeatlas_embedding_provider,
-                ollama_url=args.ollama_url,
-            )
-            ca_server.start()
 
-        try:
-            for idx, task in enumerate(tasks, start=1):
-                iid = task["instance_id"]
-                row = dict(completed_by_id.get(iid) or {})
-                row["instance_id"] = iid
-                row["repo"] = task["repo"]
-                row["difficulty"] = task["difficulty"]
-
-                need_any = any(
-                    _needs_retry(row.get(g), group=g) for g in active_groups
+        def _persist_row(iid: str, row_snapshot: dict[str, Any]) -> None:
+            with save_lock:
+                completed_by_id[iid] = dict(row_snapshot)
+                snap = _build_report(
+                    list(completed_by_id.values()),
+                    wall_s=round(time.monotonic() - t_all, 2),
+                    leaked=0,
                 )
-                if not need_any:
-                    continue
+                tmp_out = out_path.with_suffix(".json.tmp")
+                tmp_out.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+                os.replace(tmp_out, out_path)
 
-                full_row = full_rows[iid]
-                local_git_repo = repos_root / REPO_LOCAL_DIR[task["repo"]]
-                ex_td = base_td / re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:40]
-                base_repo = ex_td / "base_repo"
+        def _run_one_task(task: dict[str, Any]) -> None:
+            iid = task["instance_id"]
+            if args.off_peak_only and _in_peak_buffer_bj():
+                return
+            with save_lock:
+                row = dict(completed_by_id.get(iid) or {})
+            row["instance_id"] = iid
+            row["repo"] = task["repo"]
+            row["difficulty"] = task["difficulty"]
+
+            need_any = any(_needs_retry(row.get(g), group=g) for g in active_groups)
+            if not need_any:
+                return
+
+            full_row = full_rows[iid]
+            local_git_repo = repos_root / REPO_LOCAL_DIR[task["repo"]]
+            ex_td = base_td / re.sub(r"[^a-zA-Z0-9_-]", "-", iid)[:40]
+            base_repo = ex_td / "base_repo"
+            try:
                 if not _export_commit(local_git_repo, task["base_commit"], base_repo):
-                    continue
+                    return
 
                 if "miniswe" in active_groups and _needs_retry(
                     row.get("miniswe"), group="miniswe"
                 ):
+                    if args.off_peak_only and _in_peak_buffer_bj():
+                        return
                     row["miniswe"] = _run_miniswe_swebench(
                         task=task,
                         full_row=full_row,
@@ -614,12 +645,15 @@ def main() -> int:
                         max_steps=args.max_steps,
                         disable_thinking=args.disable_thinking,
                     )
+                    _persist_row(iid, row)
                     if args.pause_seconds > 0:
                         time.sleep(args.pause_seconds)
 
                 if "agentrun" in active_groups and _needs_retry(
                     row.get("agentrun"), group="agentrun"
                 ):
+                    if args.off_peak_only and _in_peak_buffer_bj():
+                        return
                     row["agentrun"] = _run_agentrun_swebench(
                         task=task,
                         full_row=full_row,
@@ -633,58 +667,95 @@ def main() -> int:
                         codeatlas_url=None,
                         group_tag="ar",
                     )
+                    _persist_row(iid, row)
                     if args.pause_seconds > 0:
                         time.sleep(args.pause_seconds)
 
                 if "agentrun_codeatlas" in active_groups and _needs_retry(
                     row.get("agentrun_codeatlas"), group="agentrun_codeatlas"
                 ):
-                    assert ca_server is not None
-                    idx_ms, _ = ca_server.index_repo(base_repo)
-                    row["agentrun_codeatlas"] = _run_agentrun_swebench(
-                        task=task,
-                        full_row=full_row,
-                        base_repo=base_repo,
-                        local_git_repo=local_git_repo,
-                        work_dir=ex_td,
-                        base_url=args.llm_base_url,
-                        model=args.llm_model,
-                        max_steps=args.max_steps,
-                        disable_thinking=args.disable_thinking,
-                        codeatlas_url=ca_server.base_url,
-                        codeatlas_index_ms=idx_ms,
-                        group_tag="ca",
+                    if args.off_peak_only and _in_peak_buffer_bj():
+                        return
+                    # Fresh per-task CodeAtlas instance avoids multi-repo state/memory bloat
+                    ca_srv = _LocalCodeAtlasServer(
+                        codeatlas_bin=ca_bin,
+                        state_dir=ex_td / "ca_state",
+                        embedding_provider=args.codeatlas_embedding_provider,
+                        ollama_url=args.ollama_url,
                     )
+                    try:
+                        ca_srv.start()
+                        idx_ms, _ = ca_srv.index_repo(base_repo)
+                        row["agentrun_codeatlas"] = _run_agentrun_swebench(
+                            task=task,
+                            full_row=full_row,
+                            base_repo=base_repo,
+                            local_git_repo=local_git_repo,
+                            work_dir=ex_td,
+                            base_url=args.llm_base_url,
+                            model=args.llm_model,
+                            max_steps=args.max_steps,
+                            disable_thinking=args.disable_thinking,
+                            codeatlas_url=ca_srv.base_url,
+                            codeatlas_index_ms=idx_ms,
+                            group_tag="ca",
+                        )
+                    except Exception as exc:
+                        row["agentrun_codeatlas"] = {
+                            "passed": False,
+                            "status": "error",
+                            "turns": 0,
+                            "total_tokens": 0,
+                            "prompt_tokens": 0,
+                            "cached_tokens": 0,
+                            "completion_tokens": 0,
+                            "compactions": 0,
+                            "duration_ms": 0,
+                            "codeatlas_calls": 0,
+                            "codeatlas_index_ms": 0,
+                            "error": f"CodeAtlas setup/index failed: {exc}",
+                        }
+                    finally:
+                        ca_srv.stop()
+                    _persist_row(iid, row)
                     if args.pause_seconds > 0:
                         time.sleep(args.pause_seconds)
 
-                completed_by_id[iid] = row
-                ms_s = (
-                    "PASS" if (row.get("miniswe") or {}).get("passed") else "FAIL"
-                )
-                ar_s = (
-                    "PASS" if (row.get("agentrun") or {}).get("passed") else "FAIL"
-                )
-                ca_s = (
-                    "PASS"
-                    if (row.get("agentrun_codeatlas") or {}).get("passed")
-                    else "FAIL"
-                )
-                print(
-                    f"[SWE-ABC {idx:02d}/{len(tasks)}] {iid:28s} | "
-                    f"mini-swe={ms_s} | AgentRun={ar_s} | AgentRun+CodeAtlas={ca_s}",
-                    flush=True,
-                )
-                snap = _build_report(
-                    list(completed_by_id.values()),
-                    wall_s=round(time.monotonic() - t_all, 2),
-                    leaked=0,
-                )
-                out_path.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+                with save_lock:
+                    progress_done[0] += 1
+                    ms_s = (
+                        "PASS" if (row.get("miniswe") or {}).get("passed") else "FAIL"
+                    )
+                    ar_s = (
+                        "PASS" if (row.get("agentrun") or {}).get("passed") else "FAIL"
+                    )
+                    ca_s = (
+                        "PASS"
+                        if (row.get("agentrun_codeatlas") or {}).get("passed")
+                        else "FAIL"
+                    )
+                    print(
+                        f"[SWE-ABC {progress_done[0]:02d}/{len(tasks)}] {iid:28s} | "
+                        f"mini-swe={ms_s} | AgentRun={ar_s} | AgentRun+CodeAtlas={ca_s}",
+                        flush=True,
+                    )
+            finally:
                 shutil.rmtree(ex_td, ignore_errors=True)
-        finally:
-            if ca_server is not None:
-                ca_server.stop()
+
+        if n_workers == 1:
+            for task in tasks:
+                if args.off_peak_only and _in_peak_buffer_bj():
+                    print(
+                        "[SWE-ABC] Pausing gracefully before DeepSeek peak window.",
+                        flush=True,
+                    )
+                    break
+                _run_one_task(task)
+        else:
+            with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                futs = [pool.submit(_run_one_task, t) for t in tasks]
+                for fut in futs:
+                    fut.result()
 
     leaked = len(DockerSandbox().list_managed_containers())
     final = _build_report(

@@ -160,13 +160,56 @@ To benchmark AgentRun against the industry's canonical lightweight pure-Python a
 
 ---
 
-## 7. Exact Reproduction Commands (WSL2 Ubuntu)
+## 7. 51-Task Real `SWE-bench_Verified` 3-Way A/B/C Controlled Ablation (`bench/benchmark_swebench_h2h.py`)
+
+To evaluate `AgentRun` on its primary real-world target scenario — **unattended background bug-fixing on thousand-file open-source repositories** — we validated **51 real pure-Python issues** from Princeton's official `SWE-bench_Verified` (`django/django` 39 issues, ~2,357 files + `sympy/sympy` 12 issues, ~1,800 files; manifest: `docs/benchmarks/swebench_verified_subset.json`, where every task was independently verified to fail with `test_patch` alone and pass with `gold_patch + test_patch` inside our shared `--network none` `agentrun-swebench:latest` container).
+
+We ran a **3-Way A/B/C Controlled Ablation** (`docs/benchmarks/swebench_abc_deepseek_flash.json`, **153 full runs** on `deepseek-flash` / DeepSeek-V4.1-Flash, identical `max_steps=20`, identical Docker sandbox & official `test_patch` evaluator, **0 leaked containers**):
+- **Group A (`miniswe`)**: Official `SWE-agent/mini-swe-agent v2.4.6` (raw Bash inside Docker).
+- **Group B (`agentrun`)**: Standalone `AgentRun` (structured tools + AST syntax guard + `protect_tests=True`, no `CodeAtlas`).
+- **Group C (`agentrun_codeatlas`)**: `AgentRun` + live host-mediated read-only **`CodeAtlas v0.21`** hybrid retrieval (Tree-sitter + BM25 + Hashing Vector + Call-Graph RRF), keeping Docker strictly `--network none`.
+
+![SWE-bench Verified 51-Task 3-Way A/B/C Ablation](../assets/swebench_abc_ablation.png)
+
+### Overall & Repository Breakdown (51 Real Multi-File Issues)
+
+| Metric | **A: Official `mini-swe-agent v2.4.6`** | **B: `AgentRun` (Standalone)** | **C: `AgentRun + CodeAtlas v0.21`** |
+| --- | ---: | ---: | ---: |
+| **Overall Pass Rate (51 Issues)** | `14 / 51` (`27.45%`) | **`36 / 51` (`70.59%`)** | **`37 / 51` (`72.55%`)** |
+| **`django/django` (39 Issues, 2,357 Files)** | `12 / 39` (`30.8%`) | `27 / 39` (`69.2%`) | **`31 / 39` (`79.5%`, `+10.3 pp` vs B)** |
+| **`sympy/sympy` (12 Issues, ~1,800 Files)** | `2 / 12` (`16.7%`) | **`9 / 12` (`75.0%`)** | `6 / 12` (`50.0%`) |
+| **Difficulty: `<15 min fix` (`n=17`)** | `5 / 17` (`29.4%`) | **`16 / 17` (`94.1%`)** | `15 / 17` (`88.2%`) |
+| **Difficulty: `15 min - 1 hour` (`n=30`)** | `9 / 30` (`30.0%`) | `20 / 30` (`66.7%`) | **`21 / 30` (`70.0%`)** |
+| **Difficulty: `1-4 hours` (`n=4`)** | `0 / 4` (`0.0%`) | `0 / 4` (`0.0%`) | **`1 / 4` (`25.0%`, sole winner)** |
+| **Avg Steps (All / Passed)** | `17.86` / `17.43` | **`16.41` / `14.92`** | `16.61` / `15.46` |
+| **Avg Agent Wall Time / Issue** | `58.5 s` | **`57.5 s`** | `68.1 s` (+`54.2 s` per-task fresh index) |
+| **Audited Prompt Cache Hit Rate** | `92.32%` | `94.24%` | **`94.48%`** |
+| **Live `CodeAtlas` Host Searches** | — | — | **`86` calls** (`0` container net access) |
+| **Leaked Containers (153 Runs)** | `0` | **`0`** | **`0`** |
+
+### Forensic Outcome & Failure-Mode Attribution (All 51 Issues)
+
+| Outcome / Failure Mode | **A: `mini-swe-agent`** | **B: `AgentRun`** | **C: `AgentRun + CodeAtlas`** |
+| --- | ---: | ---: | ---: |
+| **Passed Official `test_patch`** | `14` | `36` | **`37`** |
+| **Failed: `test_patch` Conflict (Modified Pre-Existing Tests)** | **`26`** (`51.0%`) | **`0`** | **`0`** |
+| **Failed: Empty Patch (Step Limit Reached)** | `7` | `11` | `11` |
+| **Failed: Incorrect Patch (Official Tests Failed)** | `4` | `4` | **`3`** |
+
+**Key Engineering Insights**:
+1. **Why Anti-Tamper Test Protection Drove `+43.14 pp`**: Without write protection on pre-existing test files, `mini-swe-agent` frequently appended ad-hoc tests directly into repository `tests/*.py` files, causing `git apply` conflicts against the official `SWE-bench` `test_patch` on **`26 / 51` issues** (`70.3%` of its failures). Enforcing `protect_tests=True` at both the tool and verifier layers drove test conflicts to **`0 / 51`**.
+2. **`CodeAtlas v0.21` Exclusive & Rescued Wins on Django**: On `django/django`, `AgentRun + CodeAtlas` jumped **`+10.3 pp`** over standalone `AgentRun` (`27/39 -> 31/39 = 79.5%`), rescuing **6 issues** (`django__django-16032`, `16256`, `16315`, `16560`, `16819`, `16938`), including **4 exclusive wins** where both `mini-swe-agent` and standalone `AgentRun` failed (`16032`, `16256`, `16560`, `16819`), plus the sole `1–4 hours` hard-tier solution. Union pass rate across `AgentRun` + `AgentRun+CodeAtlas` reached **`42 / 51` (`82.35%`)**.
+3. **Honest Retrieval Trade-Off on `sympy/sympy`**: On compact symbolic math modules (`12` SymPy issues), offline `hashing` embeddings (chosen for zero-GPU/zero-network speed) introduced ranking noise relative to `grep_code(subdir=...)`, causing `3` SymPy regressions (`sympy-22714`, `24066`, `24213`) vs standalone `AgentRun` (`9/12` vs `6/12`). Future work: upgrade `CodeAtlas` embedding backend to dense local Ollama embeddings and gate `codeatlas_search` by repo size/layering.
+
+---
+
+## 8. Exact Reproduction Commands (WSL2 Ubuntu)
 
 ```bash
 cd /mnt/d/项目目录/AgentRun
 source ~/.venvs/agentrun/bin/activate
 
-# 1. Lint + full 41-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API + Web Dashboard, coding ReAct, 30-task sanity, CodeAtlas gateway, external-test jail)
+# 1. Lint + full 42-test suite (unit, sandbox security, crash recovery, workers, fencing, budgets, API + Web Dashboard, coding ReAct, 30-task sanity, CodeAtlas gateway, external-test jail, binary/symlink patch safety)
 ruff check src tests bench
 pytest -v
 
@@ -177,7 +220,7 @@ python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_in
 export AGENTRUN_LLM_API_KEY="<your-api-key>"
 python bench/benchmark_miniswe_polyglot_h2h.py \
   --llm-base-url https://api.deepseek.com/v1 \
-  --llm-model deepseek-chat --max-steps 10 --limit 34 --resume \
+  --llm-model deepseek-flash --max-steps 10 --limit 34 --resume \
   --output-json docs/benchmarks/polyglot_miniswe_h2h.json
 python bench/render_miniswe_h2h_chart.py \
   --coding-json docs/benchmarks/polyglot_miniswe_h2h.json \
@@ -189,12 +232,15 @@ python bench/benchmark_m3.py --tasks 12 --levels 1 2 4 --output-json docs/benchm
 python bench/benchmark_reliability.py --output-json docs/benchmarks/m4_reliability_results.json
 python bench/stress_chaos.py --output-json docs/benchmarks/m4_stress_chaos_results.json
 
-# 5. Build shared pure-Python SWE-bench Verified sandbox & run H2H across 51 gold_patch-validated real repos (Django 39 + SymPy 12)
+# 5. Build shared pure-Python SWE-bench Verified sandbox & run 51-task 3-Way A/B/C Ablation (Django 39 + SymPy 12)
 docker build -f Dockerfile.swebench -t agentrun-swebench:latest .
 python bench/validate_swebench_subset.py --workers 4 --output-json docs/benchmarks/swebench_verified_subset.json
 export AGENTRUN_LLM_API_KEY="<your-deepseek-or-openai-key>"
 python bench/benchmark_swebench_h2h.py \
   --llm-base-url https://api.deepseek.com/v1 \
-  --llm-model deepseek-chat --max-steps 16 --limit 30 --resume \
-  --output-json docs/benchmarks/swebench_h2h_deepseek.json
+  --llm-model deepseek-flash --max-steps 20 --limit 51 --workers 3 --off-peak-only --resume \
+  --output-json docs/benchmarks/swebench_abc_deepseek_flash.json
+python bench/render_swebench_abc_chart.py \
+  --input-json docs/benchmarks/swebench_abc_deepseek_flash.json \
+  --output-png docs/assets/swebench_abc_ablation.png
 ```
