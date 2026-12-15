@@ -1181,4 +1181,15 @@ class SQLiteStore(RunStore):
         finally:
             conn.close()
 
+    def delete_run(self, run_id: str) -> RunRecord | None:
+        """Atomically delete a run and all its steps/events/artifacts/budgets from SQLite."""
+        with self._transaction(immediate=True) as conn:
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                return None
+            rec = self._row_to_run(row)
+            for table in ("artifacts", "events", "steps", "budgets", "runs"):
+                conn.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,))
+            return rec
+
 

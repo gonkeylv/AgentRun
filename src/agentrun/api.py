@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import uuid
 from contextlib import asynccontextmanager
@@ -410,6 +411,26 @@ def create_app(
             "cancelled": cancelled,
             "status": rec.status.value,
             "lease_epoch": rec.lease_epoch,
+            "reaped_containers": reaped,
+        }
+
+    @app.delete("/runs/{run_id}")
+    def delete_run(run_id: str) -> dict[str, Any]:
+        """Stop any active container for run_id and delete its SQLite records and local dirs."""
+        reaped = sb.cleanup_run_containers(run_id)
+        rec = store.delete_run(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+        for folder in (Path(rec.output_dir), Path(rec.work_dir)):
+            try:
+                resolved = folder.resolve()
+                if resolved.is_relative_to(root) and resolved.exists():
+                    shutil.rmtree(resolved, ignore_errors=True)
+            except OSError:
+                pass
+        return {
+            "run_id": run_id,
+            "deleted": True,
             "reaped_containers": reaped,
         }
 

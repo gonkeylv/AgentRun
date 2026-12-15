@@ -402,6 +402,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <button id="btn-stop" class="btn danger" style="display:none" onclick="cancelSelectedRun()">■ 停止任务</button>
           <button id="btn-copy" class="btn" style="display:none" onclick="copyPatch()">复制 Patch</button>
           <button id="btn-dl" class="btn primary" style="display:none" onclick="downloadPatch()">导出 .patch</button>
+          <button id="btn-del" class="btn" onclick="deleteSelectedRun()" title="删除此任务记录及产物">删除</button>
         </div>
       </div>
 
@@ -579,6 +580,25 @@ function cancelSelectedRun() {
   if (selectedRunId) cancelRun(selectedRunId);
 }
 
+async function deleteRun(runId, ev) {
+  if (ev) ev.stopPropagation();
+  const r = await fetch('/runs/' + encodeURIComponent(runId), { method: 'DELETE' });
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    showToast('删除失败: ' + (body.detail || r.status));
+    return;
+  }
+  if (selectedRunId === runId) {
+    openComposer();
+  }
+  showToast(`已删除任务 ${runId}`);
+  await refreshAll();
+}
+
+function deleteSelectedRun() {
+  if (selectedRunId) deleteRun(selectedRunId);
+}
+
 async function refreshHealth() {
   const r = await fetch('/health');
   const h = await r.json();
@@ -622,6 +642,7 @@ function renderSideAndRecent() {
     const stopBtn = isAct
       ? `<button class="btn danger sm" onclick="cancelRun('${esc(item.run_id)}', event)">停止</button>`
       : '';
+    const delBtn = `<button class="btn sm" onclick="deleteRun('${esc(item.run_id)}', event)" title="删除任务">×</button>`;
 
     const el = document.createElement('div');
     el.className = 'task-row' + (item.run_id === selectedRunId ? ' active' : '');
@@ -632,6 +653,7 @@ function renderSideAndRecent() {
         <div style="display:flex;align-items:center;gap:4px">
           ${stopBtn}
           <span class="badge st-${esc(item.status)}">${esc(label)}</span>
+          ${delBtn}
         </div>
       </div>
       <div class="task-row-title">${esc(item.goal)}</div>
@@ -649,6 +671,7 @@ function renderSideAndRecent() {
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
         ${stopBtn}
         <span class="badge st-${esc(item.status)}">${esc(label)}</span>
+        <button class="btn sm" onclick="deleteRun('${esc(item.run_id)}', event)">删除</button>
       </div>
     `;
     recent.appendChild(ri);

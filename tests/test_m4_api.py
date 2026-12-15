@@ -234,5 +234,11 @@ def test_cancel_run_endpoint_bumps_fencing_epoch_and_records_event(tmp_path: Pat
     evs = [e["event_type"] for e in client.get(f"/runs/{run_id}/events").json()["events"]]
     assert "run_cancelled" in evs
 
+    # Delete run removes SQLite rows and cleans up cleanly
+    r_del = client.delete(f"/runs/{run_id}")
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] is True
+    assert client.get(f"/runs/{run_id}").status_code == 404
+
 
 
