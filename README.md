@@ -172,7 +172,7 @@ AgentRun/
 
 ```bash
 # 1. 克隆仓库并安装依赖
-git clone https://github.com/codingnewer-fight/AgentRun.git
+git clone https://github.com/gonkeylv/AgentRun.git
 cd AgentRun
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
