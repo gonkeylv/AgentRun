@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -250,12 +252,51 @@ def _cmd_worker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_key_from_file(path: Path) -> str:
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"sk-[A-Za-z0-9_-]{16,}", raw)
+    if m:
+        return m.group(0)
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from agentrun.api import create_app
 
-    app = create_app(data_dir=Path(args.data_dir))
+    if args.api_key_file:
+        key_val = _load_key_from_file(Path(args.api_key_file))
+        if key_val:
+            os.environ["AGENTRUN_LLM_API_KEY"] = key_val
+
+    has_key = bool(os.environ.get("AGENTRUN_LLM_API_KEY"))
+    auto_worker = (not args.no_auto_worker) and (args.auto_worker or has_key)
+    llm_base_url = (
+        args.llm_base_url
+        or os.environ.get("AGENTRUN_LLM_BASE_URL")
+        or "https://api.deepseek.com/v1"
+    )
+    llm_model = args.llm_model or os.environ.get("AGENTRUN_LLM_MODEL") or "deepseek-flash"
+
+    worker_msg = (
+        f"ON ({llm_model})"
+        if auto_worker
+        else "OFF (set AGENTRUN_LLM_API_KEY or --api-key-file)"
+    )
+    print(
+        f"[AgentRun] Control Plane: http://{args.host}:{args.port}/  |  "
+        f"Auto Coding Worker: {worker_msg}",
+        flush=True,
+    )
+    app = create_app(
+        data_dir=Path(args.data_dir),
+        auto_worker=auto_worker,
+        llm_base_url=llm_base_url,
+        llm_model=llm_model,
+        max_turns=args.max_turns,
+    )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
@@ -417,6 +458,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--data-dir", required=True)
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
+    p_serve.add_argument(
+        "--auto-worker",
+        action="store_true",
+        help="Auto-start background Coding Worker (enabled automatically when API key is set).",
+    )
+    p_serve.add_argument(
+        "--no-auto-worker",
+        action="store_true",
+        help="Disable built-in background Coding Worker (enqueue-only control plane).",
+    )
+    p_serve.add_argument(
+        "--api-key-file",
+        default=None,
+        help="Optional local text file containing API key (loaded into memory, never logged).",
+    )
+    p_serve.add_argument("--llm-base-url", default=None)
+    p_serve.add_argument("--llm-model", default=None)
+    p_serve.add_argument("--max-turns", type=int, default=16)
     p_serve.set_defaults(func=_cmd_serve)
 
     p_solve = sub.add_parser(

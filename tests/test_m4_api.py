@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from agentrun.api import create_app
-from agentrun.models import SandboxLimits
+from agentrun.llm_client import LLMResponse, ScriptedToolClient
+from agentrun.models import SandboxLimits, ToolCall
 from agentrun.planner import ReplayPlanner
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
@@ -125,4 +127,80 @@ def test_dashboard_html_and_idempotent_coding_run_dispatch(tmp_path: Path) -> No
     assert r_get.json()["lease_epoch"] == 0
     r_ev = client.get(f"/runs/{crun_id}/events")
     assert any(e["event_type"] == "coding_run_configured" for e in r_ev.json()["events"])
+
+    # 4. Benchmark status serves latest 51-task SWE-bench A/B/C report
+    r_bench = client.get("/benchmark-status")
+    assert r_bench.status_code == 200
+    assert r_bench.json()["available"] is True
+    assert r_bench.json()["kind"] == "swebench_abc"
+
+
+def test_auto_coding_worker_executes_dispatched_job_to_succeeded(tmp_path: Path) -> None:
+    data_dir = tmp_path / "auto_data"
+    repo_dir = REPO_ROOT / "examples" / "coding_paginator" / "repo"
+    hidden_dir = REPO_ROOT / "examples" / "coding_paginator" / "hidden_tests"
+    scripted = ScriptedToolClient(
+        [
+            LLMResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="auto_edit_1",
+                        tool_name="edit_file",
+                        arguments={
+                            "path": "src/paginator.py",
+                            "old_text": "    start = page * page_size",
+                            "new_text": "    start = (page - 1) * page_size",
+                        },
+                    )
+                ],
+                total_tokens=120,
+            ),
+            LLMResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="auto_fin_2",
+                        tool_name="finish",
+                        arguments={"summary": "Fixed 1-indexed pagination offset."},
+                    )
+                ],
+                total_tokens=60,
+            ),
+        ]
+    )
+    app = create_app(
+        data_dir=data_dir,
+        auto_worker=True,
+        llm_client=scripted,
+        poll_interval=0.1,
+    )
+    with TestClient(app) as client:
+        h = client.get("/health").json()
+        assert h["auto_worker"]["enabled"] is True
+
+        resp = client.post(
+            "/coding-runs",
+            json={
+                "repo_dir": str(repo_dir),
+                "hidden_tests_dir": str(hidden_dir),
+                "goal": "Fix pagination offset bug",
+            },
+            headers={"Idempotency-Key": "auto-worker-test-001"},
+        )
+        assert resp.status_code == 201
+        run_id = resp.json()["run_id"]
+
+        deadline = time.monotonic() + 25.0
+        final_body = {}
+        while time.monotonic() < deadline:
+            final_body = client.get(f"/runs/{run_id}").json()
+            if final_body["status"] in ("succeeded", "failed", "budget_exceeded"):
+                break
+            time.sleep(0.25)
+
+        assert final_body.get("status") == "succeeded", final_body
+        assert final_body["lease_epoch"] >= 1
+        r_patch = client.get(f"/runs/{run_id}/artifacts/solution.patch")
+        assert r_patch.status_code == 200
+        assert "(page - 1) * page_size" in r_patch.text
+
 

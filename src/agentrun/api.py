@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +16,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from agentrun.dashboard import DASHBOARD_HTML
-from agentrun.react_runner import _build_repo_manifest
+from agentrun.llm_client import OpenAICompatToolClient, ToolCallingClient
+from agentrun.models import SandboxLimits
+from agentrun.react_runner import CodingReActRunner, _build_repo_manifest
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
 
@@ -52,8 +57,19 @@ def create_app(
     *,
     data_dir: Path,
     sandbox: DockerSandbox | None = None,
+    auto_worker: bool = False,
+    llm_base_url: str | None = None,
+    llm_model: str | None = None,
+    llm_client: ToolCallingClient | None = None,
+    max_turns: int = 16,
+    poll_interval: float = 0.5,
 ) -> FastAPI:
-    """Create a FastAPI application backed by SQLiteStore under data_dir."""
+    """Create a FastAPI application backed by SQLiteStore under data_dir.
+
+    When `auto_worker=True`, a built-in background Coding Worker thread automatically claims
+    queued `/coding-runs` jobs via SQLite WAL transactional leases (`lease_epoch` Fencing),
+    executes them inside `--network none` Docker sandboxes, and publishes verified patches.
+    """
     root = Path(data_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     store = SQLiteStore(root / "agentrun.db")
@@ -65,13 +81,96 @@ def create_app(
     work_root.mkdir(parents=True, exist_ok=True)
     sb = sandbox or DockerSandbox()
 
+    eff_base_url = (
+        llm_base_url
+        or os.environ.get("AGENTRUN_LLM_BASE_URL")
+        or "https://api.deepseek.com/v1"
+    )
+    eff_model = llm_model or os.environ.get("AGENTRUN_LLM_MODEL") or "deepseek-flash"
+    worker_state: dict[str, Any] = {
+        "enabled": auto_worker,
+        "worker_id": "coding-worker-auto",
+        "model": eff_model if auto_worker else None,
+        "base_url": eff_base_url if auto_worker else None,
+        "active_run_id": None,
+        "completed_runs": 0,
+        "last_error": None,
+    }
+    stop_event = threading.Event()
+    worker_thread: threading.Thread | None = None
+
+    def _coding_worker_loop() -> None:
+        client_obj = llm_client or OpenAICompatToolClient(
+            base_url=eff_base_url,
+            model=eff_model,
+            timeout_seconds=120.0,
+        )
+        limits = SandboxLimits(timeout_seconds=30.0)
+        runner = CodingReActRunner(
+            store=store,
+            sandbox=sb,
+            llm_client=client_obj,
+            work_root=work_root,
+            limits=limits,
+            max_turns=max_turns,
+            compact_threshold_tokens=64000,
+            protect_tests=True,
+        )
+        wid = str(worker_state["worker_id"])
+        while not stop_event.is_set():
+            claimed = store.claim_next_run(wid, lease_seconds=30.0)
+            if claimed is None:
+                stop_event.wait(poll_interval)
+                continue
+            events = store.list_events(claimed.run_id)
+            is_coding = any(ev.event_type == "coding_run_configured" for ev in events)
+            if not is_coding:
+                store.release_lease(claimed.run_id, wid, lease_epoch=claimed.lease_epoch)
+                stop_event.wait(poll_interval)
+                continue
+            worker_state["active_run_id"] = claimed.run_id
+            worker_state["last_error"] = None
+            try:
+                runner.execute_run(
+                    claimed.run_id,
+                    worker_id=wid,
+                    lease_seconds=30.0,
+                    lease_epoch=claimed.lease_epoch,
+                )
+                worker_state["completed_runs"] = int(worker_state["completed_runs"]) + 1
+            except Exception as exc:  # pragma: no cover - defensive background loop
+                worker_state["last_error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                worker_state["active_run_id"] = None
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        nonlocal worker_thread
+        if auto_worker:
+            stop_event.clear()
+            worker_thread = threading.Thread(
+                target=_coding_worker_loop,
+                name="agentrun-auto-coding-worker",
+                daemon=True,
+            )
+            worker_thread.start()
+        try:
+            yield
+        finally:
+            if auto_worker:
+                stop_event.set()
+                if worker_thread is not None:
+                    worker_thread.join(timeout=5.0)
+
     app = FastAPI(
         title="AgentRun Control Plane",
-        version="0.1.0",
+        version="0.2.0",
         description="Durable, sandboxed background execution runtime for autonomous agents.",
+        lifespan=_lifespan,
     )
     app.state.store = store
     app.state.data_dir = root
+    app.state.worker_state = worker_state
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard() -> HTMLResponse:
@@ -84,13 +183,15 @@ def create_app(
             "journal_mode": store.journal_mode(),
             "pending_or_active_runs": store.count_pending_or_active_runs(),
             "managed_containers": len(sb.list_managed_containers()),
+            "auto_worker": dict(worker_state),
         }
 
     @app.get("/benchmark-status")
     def benchmark_status() -> dict[str, Any]:
-        """Return live checkpoint status of the Head-to-Head benchmark JSON if present."""
+        """Return latest SWE-bench 51-task 3-way A/B/C (or Polyglot H2H) benchmark JSON."""
         repo_root = Path(__file__).resolve().parent.parent.parent
         candidates = [
+            repo_root / "docs" / "benchmarks" / "swebench_abc_deepseek_flash.json",
             repo_root / "docs" / "benchmarks" / "polyglot_miniswe_h2h_glm45flash.json",
             repo_root / "docs" / "benchmarks" / "polyglot_h2h_glm45flash.json",
         ]
@@ -98,10 +199,21 @@ def create_app(
             if fp.is_file():
                 try:
                     data = json.loads(fp.read_text(encoding="utf-8"))
-                    return {"available": True, "source_file": fp.name, "report": data}
+                    kind = "swebench_abc" if "swebench" in fp.name else "polyglot_h2h"
+                    return {
+                        "available": True,
+                        "kind": kind,
+                        "source_file": fp.name,
+                        "report": data,
+                    }
                 except json.JSONDecodeError:
-                    return {"available": False, "source_file": fp.name, "report": None}
-        return {"available": False, "source_file": None, "report": None}
+                    return {
+                        "available": False,
+                        "kind": None,
+                        "source_file": fp.name,
+                        "report": None,
+                    }
+        return {"available": False, "kind": None, "source_file": None, "report": None}
 
     @app.post("/runs")
     def submit_run(
