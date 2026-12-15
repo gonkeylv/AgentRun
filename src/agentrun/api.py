@@ -19,6 +19,7 @@ from agentrun.dashboard import DASHBOARD_HTML
 from agentrun.llm_client import OpenAICompatToolClient, ToolCallingClient
 from agentrun.models import SandboxLimits
 from agentrun.react_runner import CodingReActRunner, _build_repo_manifest
+from agentrun.runner import LeaseLostError
 from agentrun.sandbox import DockerSandbox
 from agentrun.storage import SQLiteStore
 
@@ -138,6 +139,9 @@ def create_app(
                     lease_epoch=claimed.lease_epoch,
                 )
                 worker_state["completed_runs"] = int(worker_state["completed_runs"]) + 1
+            except LeaseLostError:
+                # Fenced out cleanly (e.g. user clicked Stop / Cancel)
+                sb.cleanup_run_containers(claimed.run_id)
             except Exception as exc:  # pragma: no cover - defensive background loop
                 worker_state["last_error"] = f"{type(exc).__name__}: {exc}"
             finally:
@@ -391,6 +395,22 @@ def create_app(
             "artifacts": [a.model_dump() for a in artifacts],
             "created_at": rec.created_at,
             "updated_at": rec.updated_at,
+        }
+
+    @app.post("/runs/{run_id}/cancel")
+    def cancel_run(run_id: str) -> dict[str, Any]:
+        """Stop a pending or running job, bump its fencing epoch, and reap active containers."""
+        try:
+            rec, cancelled = store.cancel_run(run_id, reason="用户手动停止任务 (Cancelled by user)")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}") from exc
+        reaped = sb.cleanup_run_containers(run_id)
+        return {
+            "run_id": rec.run_id,
+            "cancelled": cancelled,
+            "status": rec.status.value,
+            "lease_epoch": rec.lease_epoch,
+            "reaped_containers": reaped,
         }
 
     @app.get("/runs/{run_id}/events")

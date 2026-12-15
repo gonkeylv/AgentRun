@@ -672,6 +672,24 @@ class CodingReActRunner:
 
         while turn < self.max_turns:
             turn += 1
+            if self.store.is_cancelled(run_id):
+                budget_now = self.store.get_budget(run_id)
+                return CodingRunResult(
+                    run_id=run_id,
+                    status=RunStatus.FAILED,
+                    goal=run.goal,
+                    repo_dir=str(orig_repo),
+                    turns=turn - 1,
+                    total_tokens=budget_now.used_tokens if budget_now else 0,
+                    prompt_tokens=total_prompt_tokens,
+                    cached_tokens=total_cached_tokens,
+                    compaction_count=compaction_count,
+                    tokens_saved_by_compaction=tokens_saved,
+                    healed_tool_calls=healed_calls,
+                    output_dir=str(output_dir),
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    error="Cancelled by user",
+                )
             self._assert_lease_held(run_id, worker_id, lease_epoch, heartbeat)
 
             # 1. Atomic persistent pre-debit for LLM turn (checks max_calls, max_tokens, deadline)

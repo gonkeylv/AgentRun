@@ -1125,3 +1125,60 @@ class SQLiteStore(RunStore):
             within_limit = out.max_tokens is None or out.used_tokens <= out.max_tokens
             return within_limit, out
 
+    def cancel_run(
+        self, run_id: str, *, reason: str = "Cancelled by user"
+    ) -> tuple[RunRecord, bool]:
+        """Atomically cancel a pending/running job and bump lease_epoch to fence any live worker."""
+        now = _utc_now_iso()
+        with self._transaction(immediate=True) as conn:
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown run_id: {run_id}")
+            rec = self._row_to_run(row)
+            if rec.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.BUDGET_EXCEEDED):
+                return rec, False
+            new_epoch = rec.lease_epoch + 1
+            conn.execute(
+                """
+                UPDATE runs
+                SET status = ?, error = ?, lease_owner = NULL, lease_expires_at = NULL,
+                    lease_epoch = ?, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (RunStatus.FAILED.value, reason, new_epoch, now, run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (run_id, step_id, event_type, payload_json, created_at)
+                VALUES (?, NULL, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    "run_cancelled",
+                    json.dumps(
+                        {
+                            "reason": reason,
+                            "previous_status": rec.status.value,
+                            "new_lease_epoch": new_epoch,
+                        }
+                    ),
+                    now,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            assert updated is not None
+            return self._row_to_run(updated), True
+
+    def is_cancelled(self, run_id: str) -> bool:
+        """Return True if a run has been explicitly cancelled by the user."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM events WHERE run_id = ? AND event_type = 'run_cancelled' LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+

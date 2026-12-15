@@ -204,3 +204,35 @@ def test_auto_coding_worker_executes_dispatched_job_to_succeeded(tmp_path: Path)
         assert "(page - 1) * page_size" in r_patch.text
 
 
+def test_cancel_run_endpoint_bumps_fencing_epoch_and_records_event(tmp_path: Path) -> None:
+    data_dir = tmp_path / "cancel_data"
+    repo_dir = REPO_ROOT / "examples" / "coding_paginator" / "repo"
+    app = create_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    r_sub = client.post(
+        "/coding-runs",
+        json={"repo_dir": str(repo_dir), "goal": "Cancel me"},
+        headers={"Idempotency-Key": "cancel-me-001"},
+    )
+    assert r_sub.status_code == 201
+    run_id = r_sub.json()["run_id"]
+
+    r_cancel = client.post(f"/runs/{run_id}/cancel")
+    assert r_cancel.status_code == 200
+    body = r_cancel.json()
+    assert body["cancelled"] is True
+    assert body["status"] == "failed"
+    assert body["lease_epoch"] == 1
+    assert body["reaped_containers"] == []
+
+    # Second cancel on already-terminal run is a clean idempotent no-op
+    r_again = client.post(f"/runs/{run_id}/cancel")
+    assert r_again.status_code == 200
+    assert r_again.json()["cancelled"] is False
+
+    evs = [e["event_type"] for e in client.get(f"/runs/{run_id}/events").json()["events"]]
+    assert "run_cancelled" in evs
+
+
+
