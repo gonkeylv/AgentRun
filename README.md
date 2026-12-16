@@ -10,7 +10,7 @@
 [![Zero Middleware](https://img.shields.io/badge/Zero%20Middleware-SQLite%20WAL%20%2B%20Docker-2ea8ff)](#核心架构四层工程拆解)
 [![SWE-bench Verified](https://img.shields.io/badge/SWE--bench%20Verified%20(51)-72.55%25%20%7C%20Django%2079.5%25-2ea043)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
 [![Prompt Cache](https://img.shields.io/badge/Prompt%20Cache%20Hit-94.5%25-d29922)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
-[![Tests](https://img.shields.io/badge/Tests-42%2F42%20Passing-2ea043)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/Tests-44%2F44%20Passing-2ea043)](.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8b949e)](LICENSE)
 
 [核心动机](#项目动机为什么做-agentrun) · [全景架构](#全景架构图) · [四层设计](#核心架构四层工程拆解) · [SWE-bench 51 题消融](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融) · [对比 mini-swe-agent](#2-同源对决polyglot-34-题--4-维生产-infra-混沌审计) · [快速上手](#快速上手quick-start)
@@ -76,8 +76,8 @@ flowchart TB
 - **标签级孤儿容器收割**：容器统一打标 `agentrun.managed=true` 与 `agentrun.run_id`，Worker 崩溃接管或退出时自动清理残留容器，压测全链路 **`0` 容器泄漏**。
 - **双层反作弊独立验收**（[coding_verifier.py](src/agentrun/coding_verifier.py)）：工具层拦截篡改既有测试（`PROTECTED_TEST_FILE`），验收层在干净原仓库快照上 `git apply` 补丁（自动跳过二进制文件与保留软链接），并以 `:ro` 只读挂载隐藏测试集在全新 `--network none` 容器中复验，彻底杜绝硬编码作弊或删断言骗测。
 
-### 【第 4 层：Web 控制面与 `CodeAtlas v0.21` 混合检索网关】
-- **FastAPI 幂等控制面与实时 Web 看板**（[api.py](src/agentrun/api.py)、[dashboard.py](src/agentrun/dashboard.py)）：提供 `POST /coding-runs`、`POST /runs`（`Idempotency-Key` 并发幂等防重）、`GET /` 内置暗黑风实时看板与高亮 `solution.patch` Diff 查看器。
+### 【第 4 层：Codex Cloud Web 工作台与 `CodeAtlas v0.21` 混合检索网关】
+- **FastAPI 幂等控制面、自动后台 Worker 与 Codex Cloud 工作台**（[api.py](src/agentrun/api.py)、[dashboard.py](src/agentrun/dashboard.py)）：提供 `POST /coding-runs`、`POST /runs`（`Idempotency-Key` 并发幂等防重）、`POST /runs/{id}/cancel`（递增 `lease_epoch` 围栏驱逐运行中 Worker 并即刻收割容器）、`DELETE /runs/{id}`（级联清理数据库与本地产物）；`agentrun serve` 配置 API Key 后自动启动内置后台 Coding Worker；内置零构建依赖的 Codex Cloud 风格 Web 界面（居中派单框 + 左执行时间线 / 右 GitHub 风格红绿 Diff 审阅 + 51 题 SWE-bench 总榜独立标签页）。
 - **宿主机受控只读 `CodeAtlas` 网关**（[codeatlas_tool.py](src/agentrun/codeatlas_tool.py)）：容器内维持 100% `--network none`，由宿主机代理转发 `codeatlas_search` 至自研 `CodeAtlas v0.21` 服务（Tree-sitter + BM25 + Vector + Call-Graph RRF），绑定单仓库白名单与只读接口，兼顾跨千文件定位精度与零网络越权风险。
 
 ---
@@ -133,7 +133,7 @@ flowchart TB
 | **多 Worker 扩展性压测 (`1 -> 2 -> 4`)** | 每档 12 任务 / 36 容器步 | **`3.23×` 吞吐扩展**（`35.01 -> 113.11 runs/min`），E2E P95 延迟 **`-63.6%`** |
 | **外部 `SIGKILL` 混沌风暴** | `20` 任务、4 Worker、随机施加 `6` 次外部 `kill -9` | **`20 / 20` 字节级精确恢复**（回收 4 租约、自愈 3 断头调用、收割 2 孤儿容器，**`0` 泄漏**） |
 | **30 题多域隐藏测试集（自建 6 领域）** | `glm-4.5-air` (4 workers, `max_turns=10`) + 本地 7B `qwen2.5:7b-instruct` 消融 | 云端 **`23/30 (76.67%)`** 隐藏测试通过（公开 **`96.67%`**，Cache **`92.76%`**）；本地 7B Harness v2 获 **`3.0×` 提升** |
-| **自动化测试与 CI** | `pytest -v` + `ruff check` + GitHub Actions | **`42 / 42` 全部通过**，`ruff` `0` 警告 |
+| **自动化测试与 CI** | `pytest -v` + `ruff check` + GitHub Actions | **`44 / 44` 全部通过**，`ruff` `0` 警告 |
 
 ---
 
@@ -154,7 +154,7 @@ AgentRun/
 │   ├── api.py / dashboard.py# FastAPI 控制面（Idempotency-Key）与暗黑风实时 Web 任务/Diff 看板
 │   └── cli.py               # 命令行入口（serve / solve / worker / sandbox-check）
 ├── bench/                   # SWE-bench 51 题 3-Way 消融、Polyglot 同场对决、混沌安全审计、并发压测与绘图脚本
-├── tests/                   # 42 项端到端与单元回归测试（安全越狱、SIGKILL 恢复、围栏、预算、看板、RAG 网关）
+├── tests/                   # 44 项端到端与单元回归测试（安全越狱、SIGKILL 恢复、围栏、预算、自动 Worker、取消/删除、RAG 网关）
 ├── docs/
 │   ├── ARCHITECTURE.md      # 架构图、故障恢复时序与安全边界矩阵
 │   ├── assets/              # 高清暗黑风实测基准图（SWE-bench A/B/C、mini-swe H2H）
@@ -170,6 +170,8 @@ AgentRun/
 
 环境要求：Linux / macOS / Windows WSL2 + Python 3.12+ + Docker Engine。
 
+### 1. 安装、构建沙箱与自检
+
 ```bash
 # 1. 克隆仓库并安装依赖
 git clone https://github.com/gonkeylv/AgentRun.git
@@ -177,15 +179,46 @@ cd AgentRun
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# 2. 构建 197 MB 加固离线沙箱镜像并运行全量 42 项自检
+# 2. 构建 197 MB 加固离线沙箱镜像并运行全量 44 项自检
 docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
 agentrun sandbox-check
 pytest -v
+```
 
-# 3. 启动 Mini Codex Cloud 控制面与实时 Web 看板 (http://127.0.0.1:8000/)
-agentrun serve --data-dir ./agentrun-data --host 127.0.0.1 --port 8000
+### 2. 单机启动 Codex Cloud 工作台（内置自动后台 Coding Worker）
 
-# 4. 在样例仓库上端到端运行自治修 Bug + 隐藏测试验收（兼容 DeepSeek / OpenAI / 智谱 / Ollama）
+配置任意 OpenAI 兼容 API Key（DeepSeek / OpenAI / 智谱 / Ollama）后，只需启动一条 `agentrun serve` 命令，后台 Worker 即可自动抢单、拉起无网 Docker 沙箱修 Bug 并完成隐藏测试验收：
+
+```bash
+# 方式 A：通过环境变量传入 API Key（默认调用 DeepSeek-V4.1-Flash）
+export AGENTRUN_LLM_API_KEY="<your-api-key>"
+agentrun serve --data-dir ./agentrun-data --host 0.0.0.0 --port 8000
+
+# 方式 B：直接从本地密钥文件加载（仅读入内存，绝不打印或落盘日志）
+agentrun serve --data-dir ./agentrun-data --host 0.0.0.0 --port 8000 --api-key-file /path/to/api_key.txt
+```
+
+看到 `Auto Coding Worker: ON (deepseek-flash)` 后，本机浏览器直接打开 **`http://localhost:8000/`** 即可派发任务、查看时间线、审阅红绿代码 Diff、随时强停或删除任务，以及切换查看 51 题 SWE-bench 评测总榜。
+
+### 3. 局域网双机联调（电脑 A 当服务端，电脑 B 零环境浏览器操作）
+
+- **Linux / macOS 服务端**：上一步已监听 `0.0.0.0:8000`，同一局域网下的电脑 B 浏览器直接打开 `http://<电脑A局域网IP>:8000/` 即可远程派单（电脑 B 关闭浏览器或关机后，电脑 A 后台继续跑完）。
+- **Windows WSL2 服务端**：WSL2 运行在独立虚拟子网内，需在电脑 A 的 **管理员 PowerShell** 中放行防火墙（仅首次执行一次）并配置 8000 端口转发（电脑重启后若 WSL2 IP 变化，重跑第一条一键脚本即可自动刷新）：
+
+```powershell
+# 1. 一键自动抓取当前 WSL2 IP 并更新 8000 端口转发 + 打印电脑 A 局域网 IPv4
+$wslIp = (wsl -d Ubuntu hostname -I).Trim().Split(" ")[0]; netsh interface portproxy delete v4tov4 listenport=8000 listenaddress=0.0.0.0; netsh interface portproxy add v4tov4 listenport=8000 listenaddress=0.0.0.0 connectport=8000 connectaddress=$wslIp; Write-Host "WSL2 IP=$wslIp"; ipconfig | Select-String "IPv4"
+
+# 2. 放行 Windows 防火墙 8000 端口（仅首次执行一次，永久生效）
+New-NetFirewallRule -DisplayName "AgentRun-8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
+```
+
+> 若使用校园网遇到客户端隔离（设备间无法互访），将两台电脑连接至同一手机热点后重新查看 `ipconfig` 的新 IPv4 即可。
+
+### 4. CLI 命令行与 0 成本混沌审计
+
+```bash
+# 命令行端到端运行样例仓库 + 隐藏测试验收
 export AGENTRUN_LLM_API_KEY="<your-api-key>"
 agentrun solve \
   --data-dir ./agentrun-data \
@@ -195,7 +228,7 @@ agentrun solve \
   --llm-base-url https://api.deepseek.com/v1 \
   --llm-model deepseek-flash
 
-# 5. 一键复现 4 维生产 Infra 混沌安全审计 vs 官方 mini-swe-agent（0 API 成本，约 12 秒）
+# 一键复现 4 维生产 Infra 混沌安全审计 vs 官方 mini-swe-agent（0 API 成本，约 12 秒）
 python bench/benchmark_miniswe_infra.py --output-json docs/benchmarks/miniswe_infra_chaos_h2h.json
 ```
 
