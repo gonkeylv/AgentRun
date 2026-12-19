@@ -241,4 +241,17 @@ def test_cancel_run_endpoint_bumps_fencing_epoch_and_records_event(tmp_path: Pat
     assert client.get(f"/runs/{run_id}").status_code == 404
 
 
+def test_health_exposes_sandbox_image_and_codeatlas_url(tmp_path: Path) -> None:
+    app = create_app(
+        data_dir=tmp_path / "img_ca_data",
+        sandbox_image="agentrun-swebench:latest",
+        codeatlas_url="http://127.0.0.1:8001/",
+    )
+    client = TestClient(app)
+    h = client.get("/health").json()
+    assert h["auto_worker"]["sandbox_image"] == "agentrun-swebench:latest"
+    assert h["auto_worker"]["codeatlas_url"] == "http://127.0.0.1:8001"
+
+
+
 

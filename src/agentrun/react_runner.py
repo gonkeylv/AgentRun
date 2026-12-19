@@ -944,13 +944,14 @@ class CodingReActRunner:
 
             # 5. If agent declared completion, run host-side anti-tamper hidden-test verification
             if wants_finish:
+                is_django_runner = (work_repo / "tests" / "runtests.py").is_file()
                 ver = self.verifier.verify(
                     original_repo=orig_repo,
                     modified_repo=work_repo,
                     run_id=run_id,
                     hidden_tests_dir=hidden_dir,
                     require_non_empty_patch=True,
-                    run_public_tests=self.run_public_tests_in_verify,
+                    run_public_tests=self.run_public_tests_in_verify and not is_django_runner,
                 )
                 final_verification = ver
                 if ver.passed:

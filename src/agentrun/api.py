@@ -12,10 +12,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+from agentrun.codeatlas_tool import CodeAtlasGatewayTool
 from agentrun.dashboard import DASHBOARD_HTML
 from agentrun.llm_client import OpenAICompatToolClient, ToolCallingClient
 from agentrun.models import SandboxLimits
@@ -63,6 +65,8 @@ def create_app(
     llm_base_url: str | None = None,
     llm_model: str | None = None,
     llm_client: ToolCallingClient | None = None,
+    sandbox_image: str | None = None,
+    codeatlas_url: str | None = None,
     max_turns: int = 16,
     poll_interval: float = 0.5,
 ) -> FastAPI:
@@ -89,11 +93,18 @@ def create_app(
         or "https://api.deepseek.com/v1"
     )
     eff_model = llm_model or os.environ.get("AGENTRUN_LLM_MODEL") or "deepseek-flash"
+    eff_image = (
+        sandbox_image or os.environ.get("AGENTRUN_SANDBOX_IMAGE") or "agentrun-sandbox:latest"
+    )
+    eff_codeatlas_url = (codeatlas_url or os.environ.get("AGENTRUN_CODEATLAS_URL") or "").strip()
+    eff_codeatlas_url_opt: str | None = eff_codeatlas_url.rstrip("/") if eff_codeatlas_url else None
     worker_state: dict[str, Any] = {
         "enabled": auto_worker,
         "worker_id": "coding-worker-auto",
         "model": eff_model if auto_worker else None,
         "base_url": eff_base_url if auto_worker else None,
+        "sandbox_image": eff_image,
+        "codeatlas_url": eff_codeatlas_url_opt,
         "active_run_id": None,
         "completed_runs": 0,
         "last_error": None,
@@ -107,7 +118,16 @@ def create_app(
             model=eff_model,
             timeout_seconds=120.0,
         )
-        limits = SandboxLimits(timeout_seconds=30.0)
+        limits = SandboxLimits(
+            image=eff_image,
+            timeout_seconds=60.0,
+            max_output_bytes=16384,
+        )
+        gateway = (
+            CodeAtlasGatewayTool(base_url=eff_codeatlas_url_opt)
+            if eff_codeatlas_url_opt
+            else None
+        )
         runner = CodingReActRunner(
             store=store,
             sandbox=sb,
@@ -117,6 +137,7 @@ def create_app(
             max_turns=max_turns,
             compact_threshold_tokens=64000,
             protect_tests=True,
+            codeatlas_gateway=gateway,
         )
         wid = str(worker_state["worker_id"])
         while not stop_event.is_set():
@@ -125,14 +146,48 @@ def create_app(
                 stop_event.wait(poll_interval)
                 continue
             events = store.list_events(claimed.run_id)
-            is_coding = any(ev.event_type == "coding_run_configured" for ev in events)
-            if not is_coding:
+            cfg_ev = next((ev for ev in events if ev.event_type == "coding_run_configured"), None)
+            if cfg_ev is None:
                 store.release_lease(claimed.run_id, wid, lease_epoch=claimed.lease_epoch)
                 stop_event.wait(poll_interval)
                 continue
             worker_state["active_run_id"] = claimed.run_id
             worker_state["last_error"] = None
             try:
+                if gateway is not None and eff_codeatlas_url_opt is not None:
+                    orig_repo = str(cfg_ev.payload.get("original_repo") or "")
+                    if orig_repo:
+                        gateway.default_repository = orig_repo
+                        try:
+                            idx_resp = httpx.post(
+                                f"{eff_codeatlas_url_opt}/index",
+                                json={"repository": orig_repo},
+                                timeout=180.0,
+                            )
+                            idx_resp.raise_for_status()
+                            idx_body = idx_resp.json()
+                            store.append_event(
+                                claimed.run_id,
+                                "codeatlas_indexed",
+                                {
+                                    "repository": orig_repo,
+                                    "url": eff_codeatlas_url_opt,
+                                    "files": idx_body.get("files_indexed")
+                                    or idx_body.get("file_count"),
+                                    "chunks": idx_body.get("chunks_indexed")
+                                    or idx_body.get("chunk_count"),
+                                },
+                            )
+                        except Exception as idx_exc:
+                            store.append_event(
+                                claimed.run_id,
+                                "codeatlas_indexed",
+                                {
+                                    "repository": orig_repo,
+                                    "url": eff_codeatlas_url_opt,
+                                    "error": f"{type(idx_exc).__name__}: {idx_exc}",
+                                },
+                            )
                 runner.execute_run(
                     claimed.run_id,
                     worker_id=wid,

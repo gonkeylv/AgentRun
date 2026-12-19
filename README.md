@@ -10,10 +10,10 @@
 [![Zero Middleware](https://img.shields.io/badge/Zero%20Middleware-SQLite%20WAL%20%2B%20Docker-2ea8ff)](#核心架构四层工程拆解)
 [![SWE-bench Verified](https://img.shields.io/badge/SWE--bench%20Verified%20(51)-72.55%25%20%7C%20Django%2079.5%25-2ea043)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
 [![Prompt Cache](https://img.shields.io/badge/Prompt%20Cache%20Hit-94.5%25-d29922)](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融)
-[![Tests](https://img.shields.io/badge/Tests-44%2F44%20Passing-2ea043)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/Tests-45%2F45%20Passing-2ea043)](.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8b949e)](LICENSE)
 
-[核心动机](#项目动机为什么做-agentrun) · [全景架构](#全景架构图) · [四层设计](#核心架构四层工程拆解) · [SWE-bench 51 题消融](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融) · [对比 mini-swe-agent](#2-同源对决polyglot-34-题--4-维生产-infra-混沌审计) · [快速上手](#快速上手quick-start)
+[核心动机](#项目动机为什么做-agentrun) · [工作台预览](#codex-cloud-风格-web-工作台预览) · [全景架构](#全景架构图) · [四层设计](#核心架构四层工程拆解) · [SWE-bench 51 题消融](#1-主评测真实-51-题-swe-bench_verified-三组-abc-严格消融) · [对比 mini-swe-agent](#2-同源对决polyglot-34-题--4-维生产-infra-混沌审计) · [快速上手](#快速上手quick-start)
 
 </div>
 
@@ -27,6 +27,14 @@
 - **极简研究原型（如普林斯顿/斯坦福官方 `SWE-agent/mini-swe-agent`）**：核心虽足够简洁，但刻意省略了生产运行时保障——经本仓库实时混沌审计实测，`mini-swe-agent v2.4.6` 默认容器仅有 **`0/6` 安全加固**（`bridge` 联网、可写根文件系统、无 CPU/内存/PID 上限），遭遇外部 `SIGKILL` 强杀时 **`0%` 断点恢复且直接泄漏 `sleep 2h` 孤儿容器**，原始 Bash 可直接**篡改 `tests/` 绕过测试**，且缺乏 HTTP 控制面、多 Worker 并发防脑裂与硬预算止损交接。
 
 **AgentRun** 精准切入这一空白：**纯 Python 3.12 + SQLite WAL + FastAPI + Docker 从零手写（0 LangGraph / 0 Redis / 0 Celery）**，将 **面向大模型的 Coding Harness** 与 **面向生产的 Durable Execution Infra** 融为一体，并通过宿主机只读代理无缝联动自研混合代码检索系统 **`CodeAtlas v0.21`**，在保持容器 **`--network none` 零网络权限**的同时攻克数千文件级开源仓库修 Bug 任务。
+
+---
+
+## Codex Cloud 风格 Web 工作台预览
+
+内置零前端构建依赖的暗黑风格 Web 控制面（`GET /`）：支持任意局域网浏览器远程提交后台 Coding 任务（关闭客户端浏览器不中断）、实时追踪 SQLite WAL 执行时间线、GitHub PR 风格红绿代码 Diff 审阅与一键导出 `.patch`、运行中强停围栏驱逐（`POST /runs/{id}/cancel`），以及独立的 **51 题 SWE-bench 评测总榜** 视图：
+
+![AgentRun Codex Cloud Web Control Plane](docs/assets/codex_cloud_ui.jpg)
 
 ---
 
@@ -133,7 +141,7 @@ flowchart TB
 | **多 Worker 扩展性压测 (`1 -> 2 -> 4`)** | 每档 12 任务 / 36 容器步 | **`3.23×` 吞吐扩展**（`35.01 -> 113.11 runs/min`），E2E P95 延迟 **`-63.6%`** |
 | **外部 `SIGKILL` 混沌风暴** | `20` 任务、4 Worker、随机施加 `6` 次外部 `kill -9` | **`20 / 20` 字节级精确恢复**（回收 4 租约、自愈 3 断头调用、收割 2 孤儿容器，**`0` 泄漏**） |
 | **30 题多域隐藏测试集（自建 6 领域）** | `glm-4.5-air` (4 workers, `max_turns=10`) + 本地 7B `qwen2.5:7b-instruct` 消融 | 云端 **`23/30 (76.67%)`** 隐藏测试通过（公开 **`96.67%`**，Cache **`92.76%`**）；本地 7B Harness v2 获 **`3.0×` 提升** |
-| **自动化测试与 CI** | `pytest -v` + `ruff check` + GitHub Actions | **`44 / 44` 全部通过**，`ruff` `0` 警告 |
+| **自动化测试与 CI** | `pytest -v` + `ruff check` + GitHub Actions | **`45 / 45` 全部通过**，`ruff` `0` 警告 |
 
 ---
 
@@ -154,10 +162,10 @@ AgentRun/
 │   ├── api.py / dashboard.py# FastAPI 控制面（Idempotency-Key）与暗黑风实时 Web 任务/Diff 看板
 │   └── cli.py               # 命令行入口（serve / solve / worker / sandbox-check）
 ├── bench/                   # SWE-bench 51 题 3-Way 消融、Polyglot 同场对决、混沌安全审计、并发压测与绘图脚本
-├── tests/                   # 44 项端到端与单元回归测试（安全越狱、SIGKILL 恢复、围栏、预算、自动 Worker、取消/删除、RAG 网关）
+├── tests/                   # 45 项端到端与单元回归测试（安全越狱、SIGKILL 恢复、围栏、预算、自动 Worker、取消/删除、RAG 网关）
 ├── docs/
 │   ├── ARCHITECTURE.md      # 架构图、故障恢复时序与安全边界矩阵
-│   ├── assets/              # 高清暗黑风实测基准图（SWE-bench A/B/C、mini-swe H2H）
+│   ├── assets/              # Web 工作台预览图与高清暗黑风实测基准图（SWE-bench A/B/C、mini-swe H2H）
 │   └── benchmarks/          # 完整评测报告与全部原始实测 JSON 日志
 ├── Dockerfile.sandbox       # 197 MB 日常与 Polyglot 离线无网 Python 沙箱镜像
 ├── Dockerfile.swebench      # 92 MB SWE-bench 纯 Python 共享无网沙箱镜像
@@ -179,7 +187,7 @@ cd AgentRun
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# 2. 构建 197 MB 加固离线沙箱镜像并运行全量 44 项自检
+# 2. 构建 197 MB 加固离线沙箱镜像并运行全量 45 项自检
 docker build -f Dockerfile.sandbox -t agentrun-sandbox:latest .
 agentrun sandbox-check
 pytest -v
@@ -190,15 +198,24 @@ pytest -v
 配置任意 OpenAI 兼容 API Key（DeepSeek / OpenAI / 智谱 / Ollama）后，只需启动一条 `agentrun serve` 命令，后台 Worker 即可自动抢单、拉起无网 Docker 沙箱修 Bug 并完成隐藏测试验收：
 
 ```bash
-# 方式 A：通过环境变量传入 API Key（默认调用 DeepSeek-V4.1-Flash）
+# 方式 A：通过环境变量传入 API Key（默认独立运行，零外部检索依赖）
 export AGENTRUN_LLM_API_KEY="<your-api-key>"
 agentrun serve --data-dir ./agentrun-data --host 0.0.0.0 --port 8000
 
 # 方式 B：直接从本地密钥文件加载（仅读入内存，绝不打印或落盘日志）
 agentrun serve --data-dir ./agentrun-data --host 0.0.0.0 --port 8000 --api-key-file /path/to/api_key.txt
+
+# 方式 C（可选进阶）：面向数千文件级大仓库，自定义沙箱镜像与外挂 HTTP 代码检索网关
+# 注：--image 与 --codeatlas-url 均为可选松耦合参数；任何实现 POST /index 与 POST /search 的检索服务均可接入
+docker build -f Dockerfile.swebench -t agentrun-swebench:latest .   # 仅首次需要
+agentrun serve --data-dir ./agentrun-data --host 0.0.0.0 --port 8000 \
+  --api-key-file /path/to/api_key.txt \
+  --image agentrun-swebench:latest \
+  --codeatlas-url http://127.0.0.1:8001 \
+  --max-turns 20
 ```
 
-看到 `Auto Coding Worker: ON (deepseek-flash)` 后，本机浏览器直接打开 **`http://localhost:8000/`** 即可派发任务、查看时间线、审阅红绿代码 Diff、随时强停或删除任务，以及切换查看 51 题 SWE-bench 评测总榜。
+看到 `Auto Coding Worker: ON (deepseek-flash)` 后，本机浏览器直接打开 **`http://localhost:8000/`** 即可派发任务、查看 SQLite WAL 执行时间线、审阅 GitHub 风格红绿代码 Diff、随时强停或删除任务，以及切换查看 51 题 SWE-bench 评测总榜（接入检索网关后右上角状态灯会自动显示 `+ CodeAtlas`）。
 
 ### 3. 局域网双机联调（电脑 A 当服务端，电脑 B 零环境浏览器操作）
 

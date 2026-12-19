@@ -197,9 +197,9 @@ class CodingVerifier:
             hidden_out = ""
             if hidden_tests_dir is not None and hidden_tests_dir.is_dir():
                 hidden_stage = root / "hidden_stage"
-                shutil.copytree(clean_repo, hidden_stage, ignore=_IGNORE_COPY)
+                shutil.copytree(clean_repo, hidden_stage, ignore=_IGNORE_COPY, symlinks=True)
                 hidden_dst = hidden_stage / "__agentrun_hidden_tests__"
-                shutil.copytree(hidden_tests_dir, hidden_dst, ignore=_IGNORE_COPY)
+                shutil.copytree(hidden_tests_dir, hidden_dst, ignore=_IGNORE_COPY, symlinks=True)
                 hidden_ok, hidden_out = self._run_ro_pytest(
                     ro_repo_dir=hidden_stage,
                     scratch_dir=scratch,

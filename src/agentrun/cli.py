@@ -279,15 +279,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         or "https://api.deepseek.com/v1"
     )
     llm_model = args.llm_model or os.environ.get("AGENTRUN_LLM_MODEL") or "deepseek-flash"
+    sandbox_image = (
+        args.image or os.environ.get("AGENTRUN_SANDBOX_IMAGE") or "agentrun-sandbox:latest"
+    )
+    codeatlas_url = args.codeatlas_url or os.environ.get("AGENTRUN_CODEATLAS_URL")
 
     worker_msg = (
         f"ON ({llm_model})"
         if auto_worker
         else "OFF (set AGENTRUN_LLM_API_KEY or --api-key-file)"
     )
+    ca_msg = codeatlas_url or "OFF"
     print(
         f"[AgentRun] Control Plane: http://{args.host}:{args.port}/  |  "
-        f"Auto Coding Worker: {worker_msg}",
+        f"Auto Coding Worker: {worker_msg}  |  Image: {sandbox_image}  |  CodeAtlas: {ca_msg}",
         flush=True,
     )
     app = create_app(
@@ -295,6 +300,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         auto_worker=auto_worker,
         llm_base_url=llm_base_url,
         llm_model=llm_model,
+        sandbox_image=sandbox_image,
+        codeatlas_url=codeatlas_url,
         max_turns=args.max_turns,
     )
     uvicorn.run(app, host=args.host, port=args.port)
@@ -475,7 +482,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_serve.add_argument("--llm-base-url", default=None)
     p_serve.add_argument("--llm-model", default=None)
-    p_serve.add_argument("--max-turns", type=int, default=16)
+    p_serve.add_argument(
+        "--image",
+        default=None,
+        help="Docker sandbox image (e.g. agentrun-sandbox:latest or agentrun-swebench:latest).",
+    )
+    p_serve.add_argument(
+        "--codeatlas-url",
+        default=None,
+        help="Optional CodeAtlas HTTP URL (e.g. http://127.0.0.1:8001) for hybrid code search.",
+    )
+    p_serve.add_argument("--max-turns", type=int, default=20)
     p_serve.set_defaults(func=_cmd_serve)
 
     p_solve = sub.add_parser(

@@ -613,7 +613,8 @@ async function refreshHealth() {
       wkEl.innerHTML = `<span class="dot spin"></span>运行中: ${esc(wk.active_run_id.slice(0, 12))}`;
       wkEl.className = 'pill info';
     } else {
-      wkEl.innerHTML = `<span class="dot"></span>Worker 就绪 (${esc(wk.model || 'LLM')})`;
+      const caTag = wk.codeatlas_url ? ' + CodeAtlas' : '';
+      wkEl.innerHTML = `<span class="dot"></span>Worker 就绪 (${esc((wk.model || 'LLM') + caTag)})`;
       wkEl.className = 'pill ok';
     }
   } else {
@@ -716,6 +717,12 @@ function summarizeEvent(ev) {
   }
   if (t === 'coding_run_configured') {
     return { cls: 'info', title: '绑定目标代码仓库', desc: String(p.original_repo || '') };
+  }
+  if (t === 'codeatlas_indexed') {
+    if (p.error) {
+      return { cls: 'warn', title: 'CodeAtlas 索引跳过', desc: String(p.error).slice(0, 120) };
+    }
+    return { cls: 'ok', title: 'CodeAtlas 代码检索索引就绪', desc: `${p.url || ''} · 文件数: ${p.files ?? '-'}` };
   }
   return { cls: '', title: t, desc: JSON.stringify(p).slice(0, 110) };
 }
